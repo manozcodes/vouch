@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import type { Backend, Effort } from "@vouchdev/core";
-import { check, init, newIntent, verify, type FailOn } from "./commands.ts";
+import { check, init, newIntent, refine, verify, type FailOn } from "./commands.ts";
 import { defaultCtx, type Ctx } from "./context.ts";
 
 export const USAGE = `vouch: give the intent, let any agent do the work, prove the result.
@@ -12,6 +12,8 @@ Usage:
   vouch verify [contract]            verify this branch's change against its contract
             [--base main] [--json] [--out packet.json] [--fail-on fail|attention|never]
             [--test-context-kb 24] [--suggest-tests] [--write-tests]
+  vouch refine [contract]            tidy a contract in place, after showing the diff (no model calls)
+            [--yes] [--check]
   vouch check [files...]             validate contract files (no model calls)
 
 Model options (new, verify): --model ID (default claude-opus-5-5 or VOUCH_MODEL), --effort low|medium|high
@@ -19,7 +21,8 @@ Model options (new, verify): --model ID (default claude-opus-5-5 or VOUCH_MODEL)
   --backend claude-code   your own Claude Pro/Max plan through the local 'claude' CLI (personal use only)
   Or set VOUCH_BACKEND. --issue uses the gh CLI.
 
-Exit codes: 0 ok, 1 the verdict tripped --fail-on (default: fail) or a contract is invalid, 2 error.`;
+Exit codes: 0 ok, 1 the verdict tripped --fail-on (default: fail), a contract is invalid, or refine --check
+found changes to make, 2 error.`;
 
 /** Runs one CLI invocation and returns its exit code. `ctxFor` lets tests inject IO and a fake model client. */
 export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = defaultCtx): Promise<number> {
@@ -34,6 +37,8 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
         body: { type: "string" },
         id: { type: "string" },
         "no-interview": { type: "boolean", default: false },
+        yes: { type: "boolean", short: "y", default: false },
+        check: { type: "boolean", default: false },
         "dry-run": { type: "boolean", default: false },
         force: { type: "boolean", default: false },
         base: { type: "string" },
@@ -103,6 +108,8 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
         });
         return exitCode;
       }
+      case "refine":
+        return await refine(ctx, { ...(rest[0] ? { contract: rest[0] } : {}), yes: values.yes, check: values.check });
       case "check":
         return check(ctx, rest) ? 1 : 0;
       default:

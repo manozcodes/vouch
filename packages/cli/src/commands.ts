@@ -5,6 +5,8 @@ import {
   analyzeImpact,
   findExistingTests,
   interviewQuestions,
+  lineDiff,
+  refineContractText,
   renderPacketMarkdown,
   suggestMissingTests,
   resolveBackend,
@@ -282,4 +284,47 @@ export function writeSuggestedTests(repo: LocalRepo, tests: { path: string; code
     }
   }
   return lines;
+}
+
+export interface RefineOptions {
+  contract?: string;
+  /** Apply without asking. */
+  yes: boolean;
+  /** Never write; exit 1 if refinements would be made. For CI. */
+  check: boolean;
+}
+
+/**
+ * `vouch refine`: propose deterministic improvements to a contract, show them as a diff,
+ * and overwrite the file in place once confirmed. No model calls; git history is the record.
+ * Returns the exit code.
+ */
+export async function refine(ctx: Ctx, opts: RefineOptions): Promise<number> {
+  const repo = new LocalRepo(ctx.cwd);
+  const { path } = pickContract(repo, opts.contract);
+  const abs = isAbsolute(path) ? path : repo.path(path);
+  const before = readFileSync(abs, "utf8");
+  const r = refineContractText(before);
+
+  for (const n of r.notes) ctx.log(`note: ${n}`);
+  if (!r.proposed) {
+    ctx.log(`${path}: already refined, nothing to change.`);
+    return 0;
+  }
+  ctx.out(`${path}: ${r.changes.length} refinement(s)\n${r.changes.map((c) => `  - ${c}`).join("\n")}\n\n${lineDiff(before, r.proposed)}`);
+  if (opts.check) {
+    ctx.log(`Run 'vouch refine ${path}' to apply.`);
+    return 1;
+  }
+  if (!opts.yes) {
+    if (!ctx.ask) throw new Error("No terminal to confirm in; pass --yes to apply, or --check to only report");
+    const answer = (await ctx.ask(`Apply these changes to ${path}? (y/N)`, "n")).trim().toLowerCase();
+    if (answer !== "y" && answer !== "yes") {
+      ctx.log("Left unchanged.");
+      return 0;
+    }
+  }
+  writeFileSync(abs, r.proposed);
+  ctx.log(`Updated ${path}.`);
+  return 0;
 }
