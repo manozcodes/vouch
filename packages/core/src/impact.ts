@@ -139,11 +139,59 @@ export function impactSignals(diff: string): string[] {
   return [...new Set(signals)];
 }
 
+// Column 0 only: module imports are never indented, while indented "import" lines are usually code
+// inside strings (e.g. fixtures in a schematics test), which must not count.
+const IMPORT_LINE = /^import\s+(?:type\s+)?(?:\{([^}]*)\}|([A-Za-z_$][\w$]*))(?:\s*,\s*\{([^}]*)\})?\s+from\b/;
+const TOP_DECLARATION = /^(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:async\s+)?(?:function\*?|class|const|let|var|interface|type|enum)\s+([A-Za-z_$][\w$]*)/;
+
+/** Local names an import line binds: `import { A, B as C } from` → A, C. */
+function importedNames(line: string): string[] {
+  const m = IMPORT_LINE.exec(line);
+  if (!m) return [];
+  const names = [m[2], ...[m[1], m[3]].flatMap((group) => (group ?? "").split(",").map((part) => part.trim().split(/\s+as\s+/).pop()))];
+  return names.map((n) => n?.replace(/^type\s+/, "").trim()).filter((n): n is string => !!n && /^[A-Za-z_$][\w$]*$/.test(n));
+}
+
+/**
+ * Names the change adds that the target branch's tip already imports or declares in the same file.
+ * Each PR can be fine on its own and still break the build once both land: another PR merged into
+ * the target after this branch started added the same import or declaration (a semantic merge
+ * conflict git doesn't report). `targetSha` is the target branch's current tip.
+ */
+export function duplicateAdditions(git: GitReader, targetSha: string, diff: string): string[] {
+  const out: string[] = [];
+  for (const f of parseDiff(diff)) {
+    if (!/\.(c|m)?[jt]sx?$/.test(f.file)) continue;
+    let target: string;
+    try {
+      target = git.show(targetSha, f.file);
+    } catch {
+      continue; // new file on this branch, or deleted on the target
+    }
+    const targetLines = target.split("\n");
+    const removed = new Set(f.removed.flatMap((l) => [...importedNames(l), TOP_DECLARATION.exec(l)?.[1]].filter(Boolean)));
+    const targetImports = new Set(targetLines.flatMap(importedNames));
+    const targetDecls = new Set(targetLines.map((l) => TOP_DECLARATION.exec(l)?.[1]).filter(Boolean));
+    const dupes = new Set<string>();
+    for (const line of f.added) {
+      for (const n of importedNames(line)) if (targetImports.has(n) && !removed.has(n)) dupes.add(`imports ${n}`);
+      const d = TOP_DECLARATION.exec(line)?.[1];
+      if (d && targetDecls.has(d) && !removed.has(d)) dupes.add(`declares ${d}`);
+    }
+    if (dupes.size) {
+      out.push(`${f.file}: this change ${[...dupes].join(", ")}, which the target branch already has in this file (another change landed it); merging would duplicate it and likely break the build`);
+    }
+  }
+  return out;
+}
+
 /**
  * Blast radius at `sha` (the base, before the change): for each changed declaration, the other
  * shipped-code files that reference it by name. Cheap word-match greps, no model calls.
+ * With `targetSha` (the target branch's current tip, when it has moved past `sha`), also flags
+ * additions that duplicate what has landed on the target since.
  */
-export function analyzeImpact(git: GitReader, sha: string, diff: string, maxSymbols = 12): Impact {
+export function analyzeImpact(git: GitReader, sha: string, diff: string, maxSymbols = 12, targetSha?: string): Impact {
   const touched = new Set(parseDiff(diff).map((f) => f.file));
   const symbols = changedSymbols(diff)
     .slice(0, maxSymbols)
@@ -157,6 +205,11 @@ export function analyzeImpact(git: GitReader, sha: string, diff: string, maxSymb
     })
     .sort((a, b) => b.dependents - a.dependents);
   const signals = impactSignals(diff);
+  // Duplicates against the base (the change re-adds what's there) and against the target's tip
+  // (another change landed it meanwhile). On GitHub's PR merge checkout these are the same commit.
+  for (const ref of new Set([sha, targetSha ?? sha])) {
+    for (const d of duplicateAdditions(git, ref, diff)) if (!signals.includes(d)) signals.push(d);
+  }
   for (const s of symbols) if (s.removed && s.dependents) signals.push(`removes ${s.name} (${s.file}), still referenced by ${s.dependents} file(s)`);
   return { symbols: symbols.map(({ removed: _r, ...rest }) => rest), signals };
 }

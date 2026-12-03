@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ProofPacket } from "@vouchdev/spec";
 import { linkedIssues, revertedCommitShas, revertedPrNumbers } from "./collect.ts";
-import { auc, renderReport, riskScore, scoreRows, sourceImbalance, type Scored } from "./score.ts";
+import { auc, aucRange, renderReport, riskScore, scoreRows, sourceImbalance, type Scored } from "./score.ts";
 import type { BacktestCase } from "./store.ts";
 
 describe("linkedIssues", () => {
@@ -118,7 +118,21 @@ describe("riskScore and auc", () => {
     const rows = [row(1, true, "fail"), row(2, false, "pass")];
     const md = renderReport(scoreRows("acme/shop", rows));
     expect(md).toContain("**Graded score (AUC):** 1.00");
-    expect(md).toContain("evidence gap alone 1.00 · risk tier alone 0.50");
+    expect(md).toMatch(/evidence gap alone 1\.00 \(95% range 1\.00–1\.00\) · risk tier alone 0\.50/);
     expect(md).toContain("| fail | 0.80 | medium |");
+  });
+});
+
+describe("aucRange", () => {
+  it("is deterministic, contains the point estimate, and narrows with more data", () => {
+    const pos = [0.9, 0.8, 0.7, 0.4];
+    const neg = [0.6, 0.5, 0.3, 0.2];
+    const r = aucRange(pos, neg)!;
+    expect(aucRange(pos, neg)).toEqual(r);
+    expect(r[0]).toBeLessThanOrEqual(auc(pos, neg)!);
+    expect(r[1]).toBeGreaterThanOrEqual(auc(pos, neg)!);
+    const big = aucRange([...pos, ...pos, ...pos, ...pos], [...neg, ...neg, ...neg, ...neg])!;
+    expect(big[1] - big[0]).toBeLessThan(r[1] - r[0]);
+    expect(aucRange([], neg)).toBeNull();
   });
 });

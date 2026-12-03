@@ -55,7 +55,7 @@ For your own local runs, add `--backend claude-code` (or set `VOUCH_BACKEND=clau
 
 `verify` compares your work with the merge-base of `--base` (default: origin's default branch, else `main`). It includes uncommitted edits and new untracked files, and leaves out `.vouch/` itself. It also gives the verifier related tests from the merge-base as context. Without an argument it picks the only contract, or the one whose id or number appears in the branch name. Exit code 1 means the verdict tripped `--fail-on` (default `fail`), so it can gate CI. Each run prints its token use and approximate cost.
 
-Before verifying, Vouch computes the change's **impact** from the repository at the merge-base, with no model call. It finds the changed declarations and how many other shipped files reference them. It also records side-effect signals: package loading fields (`type`, `exports`, `main`…), removed exports, changed named literals such as `timeout: 30 → 60`, dependency and build changes, and sensitive paths. The verifier treats these as facts for its risk call, and the packet shows them under **Side-effect signals** and **Used elsewhere**.
+Before verifying, Vouch computes the change's **impact** from the repository at the merge-base, with no model call. It finds the changed declarations and how many other shipped files reference them. It also records side-effect signals: package loading fields (`type`, `exports`, `main`…), removed exports, changed named literals such as `timeout: 30 → 60`, dependency and build changes, and sensitive paths. It also flags **merge duplicates**: imports or top-level declarations the change adds that the target branch's current tip already has in the same file. That happens when two PRs each pass on their own but break the build together. The verifier treats these as facts for its risk call, and the packet shows them under **Side-effect signals** and **Used elsewhere**.
 
 The interviewer always considers asking what existing behaviour must keep working. In the backtest, PRs were rolled back for side effects more often than for unmet criteria, which is also why the Proof Packet now leads with risk and what could break.
 
@@ -83,6 +83,8 @@ pnpm backtest context owner/repo           # free: preview the existing tests ea
 pnpm backtest run owner/repo --reverify    # re-verify with existing tests, reusing contracts
 pnpm backtest reverdict owner/repo         # free: re-apply scope + verdict rules to existing packets
 pnpm backtest score owner/repo             # writes backtest-data/owner__repo/report.md
+pnpm backtest pool owner/a owner/b ...     # several repos as one sample → backtest-data/pooled-report.md
+pnpm backtest causes owner/a ...           # did each reverted PR's packet name the cause its revert gave?
 ```
 
 `collect` finds PRs that a later PR reverted (ground truth: "broke"). It recognises "Reverts #N", PR URLs, `Revert "… (#N)"` titles and "This reverts commit <sha>". It pairs each reverted PR with held PRs merged within 60 days of it, so both groups come from the same era of the codebase. `run` drafts an Intent Contract from each linked issue, then has the verifier judge the diff. `score` compares the two groups two ways: the flag rate (lift) and a graded risk score (AUC, where 0.5 means no signal).
@@ -94,6 +96,13 @@ The verifier also sees up to 24KB of related tests that already existed at the P
 Tests, fixtures, examples and docs that fall outside a contract's scope are listed in the packet but don't raise the verdict.
 
 The model defaults to `claude-opus-5-5` at `high` effort. Override it with `--model` / `--effort` or `VOUCH_MODEL`.
+
+### What the backtests found (December 2026, PRs merged after the model's training cutoff)
+
+- **Vouch doesn't predict which PRs get reverted.** On 48 PRs from 8 repos (24 reverted, 24 held), neither the evidence gap (AUC 0.62, 95% range 0.45–0.77) nor the risk tier (0.57, 0.43–0.72) separates the groups reliably. vscode alone looked promising (0.73), but 7 other repos pooled came out at 0.51.
+- **When a revert says why, the PR's own packet usually named that cause before merge.** 9 of the 24 reverts gave a concrete technical reason. The PR's own packet named it in 4 and partly in 3 (61%), while another PR's packet from the same repo named none (0%), so AUC 0.89 (0.72–1.00). Both misses were build breaks the diff alone can't show. One was a merge duplicate, which Vouch now detects deterministically.
+
+`pnpm backtest causes` runs the second test: a blind judge per packet, plus a control packet from the same repo.
 
 ## Contract format
 

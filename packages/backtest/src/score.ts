@@ -1,4 +1,6 @@
 import type { ProofPacket } from "@vouchdev/spec";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { Store, type BacktestCase, type CasesFile, type RunRecord } from "./store.ts";
 
 export interface Scored {
@@ -24,6 +26,8 @@ export interface Score {
   auc: number | null;
   /** AUC of each score component alone: which part carries the signal. */
   aucParts: { evidenceGap: number | null; riskTier: number | null };
+  /** 95% bootstrap ranges for the AUCs above. With ~12 PRs per group these are wide; read them. */
+  ranges: { auc: Range; evidenceGap: Range; riskTier: Range };
   criteria: Record<ProofPacket["criteria"][number]["status"], number>;
   bySource: Record<BacktestCase["intentSource"], { reverted: Rate; held: Rate }>;
   rows: Scored[];
@@ -61,6 +65,25 @@ export function auc(pos: number[], neg: number[]): number | null {
   return wins / (pos.length * neg.length);
 }
 
+export type Range = [number, number] | null;
+
+/**
+ * 95% bootstrap range for an AUC: resample each group with replacement and recompute.
+ * Seeded, so the same data always gives the same range.
+ */
+export function aucRange(pos: number[], neg: number[], iters = 2000, seed = 7): Range {
+  if (!pos.length || !neg.length) return null;
+  let s = seed;
+  const rand = () => ((s = (s * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+  const resample = (xs: number[]) => xs.map(() => xs[Math.floor(rand() * xs.length)]!);
+  const vals: number[] = [];
+  for (let i = 0; i < iters; i++) vals.push(auc(resample(pos), resample(neg))!);
+  vals.sort((a, b) => a - b);
+  return [vals[Math.floor(iters * 0.025)]!, vals[Math.floor(iters * 0.975)]!];
+}
+
+const fmtRange = (r: Range) => (r ? ` (95% range ${r[0].toFixed(2)}–${r[1].toFixed(2)})` : "");
+
 const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 const pct = (k: number, n: number) => (n ? `${Math.round((100 * k) / n)}%` : "—");
 
@@ -77,6 +100,8 @@ export function scoreRows(repo: string, rows: Scored[], runs: RunRecord[] = []):
   };
   const revScores = rows.filter((r) => r.case.reverted).map((r) => riskScore(r.packet));
   const heldScores = rows.filter((r) => !r.case.reverted).map((r) => riskScore(r.packet));
+  const split = (f: (p: ProofPacket) => number) =>
+    [rows.filter((r) => r.case.reverted).map((r) => f(r.packet)), rows.filter((r) => !r.case.reverted).map((r) => f(r.packet))] as const;
   return {
     repo,
     reverted,
@@ -87,6 +112,11 @@ export function scoreRows(repo: string, rows: Scored[], runs: RunRecord[] = []):
     aucParts: {
       evidenceGap: auc(rows.filter((r) => r.case.reverted).map((r) => evidenceGap(r.packet)), rows.filter((r) => !r.case.reverted).map((r) => evidenceGap(r.packet))),
       riskTier: auc(rows.filter((r) => r.case.reverted).map((r) => tierValue(r.packet)), rows.filter((r) => !r.case.reverted).map((r) => tierValue(r.packet))),
+    },
+    ranges: {
+      auc: aucRange(revScores, heldScores),
+      evidenceGap: aucRange(...split(evidenceGap)),
+      riskTier: aucRange(...split(tierValue)),
     },
     criteria,
     bySource: { issue: by("issue"), pr: by("pr") },
@@ -126,9 +156,9 @@ export function renderReport(s: Score): string {
     "",
     `**Lift:** ${s.lift === null ? "n/a" : `${s.lift.toFixed(2)}×`} — how much more often Vouch flags PRs that were later reverted than PRs that held.`,
     "",
-    `**Graded score (AUC):** ${s.auc === null ? "n/a" : s.auc.toFixed(2)} — chance a reverted PR gets a higher risk score than a held one (0.50 = no signal, 1.00 = perfect). Mean score: reverted ${s.meanScore.reverted?.toFixed(2) ?? "—"} vs held ${s.meanScore.held?.toFixed(2) ?? "—"}.`,
+    `**Graded score (AUC):** ${s.auc === null ? "n/a" : s.auc.toFixed(2)}${fmtRange(s.ranges.auc)} — chance a reverted PR gets a higher risk score than a held one (0.50 = no signal, 1.00 = perfect). Mean score: reverted ${s.meanScore.reverted?.toFixed(2) ?? "—"} vs held ${s.meanScore.held?.toFixed(2) ?? "—"}.`,
     "",
-    `**Which part carries it:** evidence gap alone ${s.aucParts.evidenceGap?.toFixed(2) ?? "n/a"} · risk tier alone ${s.aucParts.riskTier?.toFixed(2) ?? "n/a"} (AUC each). The evidence gap is Vouch's core claim: criteria a change fails to prove predict breakage.`,
+    `**Which part carries it:** evidence gap alone ${s.aucParts.evidenceGap?.toFixed(2) ?? "n/a"}${fmtRange(s.ranges.evidenceGap)} · risk tier alone ${s.aucParts.riskTier?.toFixed(2) ?? "n/a"}${fmtRange(s.ranges.riskTier)} (AUC each). The evidence gap is Vouch's core claim: criteria a change fails to prove predict breakage.`,
     "",
     `**Criteria:** ${totalCrit} total · ${pct(s.criteria.proven, totalCrit)} proven · ${pct(s.criteria.weak, totalCrit)} weak · ${pct(s.criteria.unproven, totalCrit)} unproven`,
     "",
@@ -173,5 +203,40 @@ export function score(repo: string): Score {
   const runs = store.has("runs.json") ? store.readJson<RunRecord[]>("runs.json") : [];
   const s = scoreRows(repo, rows, runs);
   store.write(renderReport(s), "report.md");
+  return s;
+}
+
+/** Rows with a packet, from one repo's backtest data. */
+export function loadRows(repo: string): { rows: Scored[]; runs: RunRecord[] } {
+  const store = new Store(repo);
+  const { cases } = store.readJson<CasesFile>("cases.json");
+  return {
+    rows: cases
+      .filter((c) => store.has("packets", `${c.pr}.json`))
+      .map((c) => ({ case: c, packet: store.readJson<ProofPacket>("packets", `${c.pr}.json`) })),
+    runs: store.has("runs.json") ? store.readJson<RunRecord[]>("runs.json") : [],
+  };
+}
+
+/**
+ * Score several repos as one sample (each repo's reverted/held pairs stay time-matched
+ * within that repo). Writes backtest-data/pooled-report.md.
+ */
+export function scorePool(repos: string[]): Score {
+  const parts = repos.map((repo) => ({ repo, ...loadRows(repo) }));
+  const s = scoreRows(`pooled: ${repos.join(", ")}`, parts.flatMap((p) => p.rows), parts.flatMap((p) => p.runs));
+  const perRepo = [
+    "### Per repository",
+    "",
+    "| Repository | Reverted | Held | Mean score reverted | Mean score held |",
+    "|---|---|---|---|---|",
+    ...parts.map((p) => {
+      const r = scoreRows(p.repo, p.rows);
+      return `| ${p.repo} | ${r.reverted.n} | ${r.held.n} | ${r.meanScore.reverted?.toFixed(2) ?? "—"} | ${r.meanScore.held?.toFixed(2) ?? "—"} |`;
+    }),
+    "",
+  ].join("\n");
+  const md = renderReport(s).replace("### By intent source", `${perRepo}\n### By intent source`);
+  writeFileSync(join("backtest-data", "pooled-report.md"), md);
   return s;
 }
