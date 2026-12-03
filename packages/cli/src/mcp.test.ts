@@ -69,7 +69,12 @@ describe("vouch MCP server", () => {
   });
 
   it("lets an agent find and read the human's contract, with scope and conventions", async () => {
+    git("checkout", "-q", "main");
     write(".vouch/learned.md", "---\nvouch-learned: 1\nsignals: 2\n---\n\n- **[tests]** Use table-driven tests\n");
+    git("add", ".vouch/learned.md");
+    git("commit", "-q", "-m", "conventions");
+    git("checkout", "-q", "feat/7-refunds");
+    git("merge", "-q", "main");
     const { client } = await connect();
     const list = await client.callTool({ name: "vouch_list_contracts", arguments: {} });
     expect(textOf(list)).toContain("7-refunds: Partial refunds (risk medium, 1 criteria)");
@@ -128,6 +133,15 @@ describe("vouch MCP server", () => {
     const saved = await client.callTool({ name: "vouch_draft_contract", arguments: { title: "Export refunds as CSV", id: "8-csv", write: true } });
     expect(textOf(saved)).toContain("Saved .vouch/intents/8-csv.md");
     expect(readFileSync(join(root, ".vouch/intents/8-csv.md"), "utf8")).toContain("The CSV has one row per refund.");
+  });
+
+  it("won't let an agent write a contract outside .vouch/intents (loophole 4)", async () => {
+    const { client, prompts } = await connect();
+    const r = await client.callTool({ name: "vouch_draft_contract", arguments: { title: "x", id: "../../pwned", write: true } });
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toContain("isn't a valid contract id");
+    expect(prompts).toHaveLength(0);
+    expect(existsSync(join(root, "..", "pwned.md"))).toBe(false);
   });
 
   it("serves contracts, the profile and conventions as resources, and the workflow as a prompt", async () => {

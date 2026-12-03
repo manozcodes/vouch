@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { serializeContract, type IntentContract, type ProofPacket, type SuggestedTest } from "@vouchdev/spec";
 import type { ExistingTest } from "./context.ts";
+import { FENCE_RULE, fence } from "./injection.ts";
 import { structuredCall, type LlmOptions } from "./llm.ts";
 
 const SuggestOutput = z.object({
@@ -23,7 +24,9 @@ Rules:
 - Put each test in a NEW file path next to similar tests (never an existing file). Group criteria into one file when they test the same unit.
 - Prefer real objects over mocks; mock only what can't run in a unit test (network, clock, filesystem outside a temp dir).
 - If a criterion can't reasonably be tested automatically (visual layout, third-party service), add a manual check with short numbered steps instead of a fake test.
-- Cover only the criteria you are given. Return complete, runnable files.`;
+- Cover only the criteria you are given. Return complete, runnable files.
+
+${FENCE_RULE}`;
 
 /** Draft tests (or manual checks) for the criteria a Proof Packet left unproven or weak. */
 export async function suggestMissingTests(
@@ -36,7 +39,7 @@ export async function suggestMissingTests(
   const user = [
     `## Intent Contract\n\n${serializeContract(input.contract)}`,
     `## Criteria that need a test\n\n${gaps.map((c) => `- ${c.id} (${c.status}): ${textById.get(c.id)}\n  Verifier: ${c.reasoning}`).join("\n")}`,
-    `## Diff\n\n\`\`\`diff\n${input.diff}\n\`\`\``,
+    `## Diff\n\n${fence("diff", `\`\`\`diff\n${input.diff}\n\`\`\``).text}`,
     ...(input.existingTests?.length
       ? [`## Existing tests (for framework and style)\n\n${input.existingTests.map((t) => `### ${t.path}\n\n\`\`\`\n${t.content}\n\`\`\``).join("\n\n")}`]
       : []),

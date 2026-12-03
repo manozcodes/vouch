@@ -20,6 +20,16 @@ inputs:
     description: Fail when the PR has no Intent Contract. Default false, so adopting Vouch doesn't block other PRs.
     required: false
     default: "false"
+  new-contract:
+    description: A contract that only exists in the PR (not yet on the base branch) is unreviewed. "review" (default) raises the verdict to at least attention; "allow" only notes it.
+    required: false
+    default: review
+  test-results:
+    description: JUnit XML file(s) or folder(s) written by an earlier test step (comma or newline separated). Failed tests then raise the verdict, and evidence pointing at a failed or skipped test no longer counts as proof.
+    required: false
+  max-diff-kb:
+    description: Skip verifying PRs whose diff is larger than this many KB (cost and quality guard). Default 300.
+    required: false
   suggest-tests:
     description: Draft tests for unproven criteria in the Proof Packet (one extra model call when there are gaps).
     required: false
@@ -28,6 +38,10 @@ inputs:
     description: Post the Proof Packet as a PR comment (updated in place on re-runs).
     required: false
     default: "true"
+  comment-author:
+    description: The login that posts the comment (default github-actions[bot]; set it if you pass a different token). Only that account's Vouch comment is updated, so a look-alike comment can't hide the real packet.
+    required: false
+    default: github-actions[bot]
   model:
     description: Model id. Default claude-opus-5-5.
     required: false
@@ -63,8 +77,12 @@ runs:
         INPUT_CONTRACT: ${{ inputs.contract }}
         INPUT_FAIL-ON: ${{ inputs.fail-on }}
         INPUT_REQUIRE-CONTRACT: ${{ inputs.require-contract }}
+        INPUT_NEW-CONTRACT: ${{ inputs.new-contract }}
         INPUT_SUGGEST-TESTS: ${{ inputs.suggest-tests }}
+        INPUT_TEST-RESULTS: ${{ inputs.test-results }}
+        INPUT_MAX-DIFF-KB: ${{ inputs.max-diff-kb }}
         INPUT_COMMENT: ${{ inputs.comment }}
+        INPUT_COMMENT-AUTHOR: ${{ inputs.comment-author }}
         INPUT_MODEL: ${{ inputs.model }}
         INPUT_EFFORT: ${{ inputs.effort }}
         INPUT_GITHUB-TOKEN: ${{ inputs.github-token }}

@@ -269,8 +269,19 @@ const never = () => false;
 const matcher = (globs: string[]) => (globs.length ? picomatch(globs, { dot: true }) : never);
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/**
+ * Patterns that can take exponential time on some inputs: a repeated group whose body is itself
+ * quantified with no alternatives, like (a+)+, (\w*)* or (?:x+)*. A repeated choice of distinct
+ * words, like (?:static\s+|sealed\s+)*, can't backtrack that way and is fine.
+ */
+const CATASTROPHIC = /\((?:\?:)?(?:[^()|\\]|\\.)*[+*](?:[^()|\\]|\\.)*\)[+*{]/;
+/** Lines longer than this aren't matched (minified code, data blobs): it bounds the work per line. */
+const MAX_LINE = 2000;
+
 function compile(pack: EcosystemPack): Compiled {
   const re = (src: string) => {
+    if (src.length > 300) throw new Error(`Pack "${pack.id}": regex longer than 300 characters`);
+    if (CATASTROPHIC.test(src)) throw new Error(`Pack "${pack.id}": regex ${JSON.stringify(src)} nests quantifiers like (a+)+, which can hang on some inputs; simplify it`);
     try {
       return new RegExp(src);
     } catch (e) {
@@ -377,6 +388,7 @@ export class Ecosystems {
   }
 
   importNames(path: string, line: string): string[] {
+    if (line.length > MAX_LINE) return [];
     const c = this.forFile(path);
     if (!c) return [];
     for (const re of c.imports) {
@@ -387,6 +399,7 @@ export class Ecosystems {
   }
 
   declared(path: string, line: string): string | undefined {
+    if (line.length > MAX_LINE) return undefined;
     const c = this.forFile(path);
     for (const re of c?.declarations ?? []) {
       const name = re.exec(line)?.[1];
@@ -397,6 +410,7 @@ export class Ecosystems {
 
   /** Does this line declare public API in its language (export, pub, public, capitalised Go name…)? */
   isExported(path: string, line: string): boolean {
+    if (line.length > MAX_LINE) return false;
     return (this.forFile(path)?.exported ?? []).some((re) => re.test(line));
   }
 
@@ -406,6 +420,7 @@ export class Ecosystems {
   }
 
   topDeclared(path: string, line: string): string | undefined {
+    if (line.length > MAX_LINE) return undefined;
     const c = this.forFile(path);
     for (const re of c?.topLevel ?? []) {
       const m = re.exec(line);
@@ -417,19 +432,30 @@ export class Ecosystems {
 
 export const DEFAULT_ECOSYSTEMS = new Ecosystems();
 
-/** Built-ins plus the repository's own packs from `.vouch/packs/*.yml`. */
+/** Built-ins plus the repository's own packs from `.vouch/packs/*.yml` on disk. */
 export function loadEcosystems(repoRoot: string): Ecosystems {
   const dir = join(repoRoot, ".vouch", "packs");
   if (!existsSync(dir)) return DEFAULT_ECOSYSTEMS;
-  const user = readdirSync(dir)
-    .filter((f) => /\.ya?ml$/.test(f))
-    .sort()
-    .map((f) => {
-      try {
-        return EcosystemPack.parse(parseYaml(readFileSync(join(dir, f), "utf8")));
-      } catch (e) {
-        throw new Error(`.vouch/packs/${f}: ${(e as Error).message}`);
-      }
-    });
+  return loadEcosystemsFrom(
+    readdirSync(dir)
+      .filter((f) => /\.ya?ml$/.test(f))
+      .sort()
+      .map((f) => ({ name: f, text: readFileSync(join(dir, f), "utf8") })),
+  );
+}
+
+/**
+ * Built-ins plus packs given as file contents, e.g. read from the target branch with git, so a
+ * pull request can't change the rules its own diff is analysed with.
+ */
+export function loadEcosystemsFrom(files: { name: string; text: string }[]): Ecosystems {
+  if (!files.length) return DEFAULT_ECOSYSTEMS;
+  const user = files.map((f) => {
+    try {
+      return EcosystemPack.parse(parseYaml(f.text));
+    } catch (e) {
+      throw new Error(`.vouch/packs/${f.name}: ${(e as Error).message}`);
+    }
+  });
   return new Ecosystems([...BUILTIN_PACKS, ...user]);
 }

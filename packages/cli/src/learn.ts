@@ -14,12 +14,14 @@ import {
   renderLearned,
   renderProfile,
   repoGuidance,
+  signalProvenance,
   resolveBackend,
   type Signal,
 } from "@vouchdev/core";
 import { parseContract, type ProofPacket, type SuggestedTest } from "@vouchdev/spec";
 import { costLine, withProgress, type Ctx } from "./context.ts";
 import { INTENTS_DIR, LocalRepo, VOUCH_DIR } from "./repo.ts";
+import { trustedConfig, type TrustedConfig } from "./trusted.ts";
 
 /**
  * Everything Vouch learns lives in .vouch/, next to the contracts:
@@ -57,9 +59,14 @@ function cachePath(repo: LocalRepo, ...parts: string[]): string {
 
 const readIf = (p: string) => (existsSync(p) ? readFileSync(p, "utf8") : undefined);
 
-/** Profile and approved conventions for one step, ready to put in a prompt ("" when Vouch knows nothing yet). */
-export function readGuidance(repo: LocalRepo, step: "contracts" | "verification" | "tests"): string {
-  return repoGuidance(readIf(vouchPath(repo, PROFILE)), readIf(vouchPath(repo, LEARNED)), step);
+/**
+ * Profile and approved conventions for one step, ready to put in a prompt ("" when Vouch knows
+ * nothing yet). Read from the target branch: a change can't add rules for its own verification.
+ * Only a repository with no base branch yet falls back to the working copy.
+ */
+export function readGuidance(repo: LocalRepo, step: "contracts" | "verification" | "tests", trusted: TrustedConfig = trustedConfig(repo)): string {
+  if (!trusted.sha) return repoGuidance(readIf(vouchPath(repo, PROFILE)), readIf(vouchPath(repo, LEARNED)), step);
+  return repoGuidance(trusted.file(`${VOUCH_DIR}/${PROFILE}`), trusted.file(`${VOUCH_DIR}/${LEARNED}`), step);
 }
 
 // ---- recording (called by new / verify) --------------------------------------------------------
@@ -96,12 +103,22 @@ export function readSignals(repo: LocalRepo): Signal[] {
 /** Append signals not seen before (by key). Returns the ones added. */
 export function appendSignals(repo: LocalRepo, signals: Signal[]): Signal[] {
   const seen = new Set(readSignals(repo).map((s) => s.key));
-  const fresh = signals.filter((s) => !seen.has(s.key) && (seen.add(s.key), true));
+  const by = whoAmI(repo);
+  const fresh = signals.filter((s) => !seen.has(s.key) && (seen.add(s.key), true)).map((s) => ({ ...s, by: s.by ?? by }) as Signal);
   if (fresh.length) {
     mkdirSync(vouchPath(repo), { recursive: true });
     appendFileSync(vouchPath(repo, SIGNALS), fresh.map((s) => `${JSON.stringify(s)}\n`).join(""));
   }
   return fresh;
+}
+
+/** The local git identity, recorded on signals so proposals can show whose evidence they use. */
+function whoAmI(repo: LocalRepo): string {
+  try {
+    return repo.run("config", "user.name").trim() || "unknown";
+  } catch {
+    return "unknown";
+  }
 }
 
 // ---- collecting the passive signals --------------------------------------------------------------
@@ -269,6 +286,9 @@ export async function learn(ctx: Ctx, opts: LearnOptions): Promise<number> {
     ctx.log(signals.length <= signalsSeen ? "Nothing new to learn from yet." : "Skipped proposing (--no-propose).");
     return 0;
   }
+  const prov = signalProvenance(signals.slice(signalsSeen));
+  ctx.log(`New evidence from: ${prov.counts.map(([who, n]) => `${who} (${n})`).join(", ")}`);
+  if (prov.warning) ctx.log(`! ${prov.warning}`);
   const proposal = await withProgress(ctx, `Proposing conventions from ${signals.length} signals`, () =>
     proposeLearnings({ profile, current: conventions, signals }, ctx.llm),
   );
@@ -295,6 +315,6 @@ export async function learn(ctx: Ctx, opts: LearnOptions): Promise<number> {
     return 0;
   }
   writeFileSync(learnedPath, after);
-  ctx.log(`Approved: ${VOUCH_DIR}/${LEARNED} updated. Vouch follows these from the next run. Commit it so the team and CI share them.`);
+  ctx.log(`Approved: ${VOUCH_DIR}/${LEARNED} updated. Vouch follows these once it's merged into your base branch (so a change can never add rules for its own review): commit it and merge it.`);
   return 0;
 }

@@ -81,6 +81,7 @@ describe("feedback on findings", () => {
       expect.objectContaining({ type: "feedback", contract: "7-refunds", finding: "R2", kind: "risk", text: "no rollback plan", verdict: "dismiss", reason: "we deploy behind flags" }),
     ]);
     expect((await run(["feedback", "R2", "dismiss"], model().client)).log).toContain("Already recorded");
+    expect(typeof signals()[0].by).toBe("string"); // who recorded it
     expect((await run(["feedback", "R9", "confirm"], model().client)).code).toBe(2);
     expect(read(".vouch/.gitignore")).toContain(".cache/");
   });
@@ -143,7 +144,19 @@ describe("vouch learn proposals", () => {
     expect(read(".vouch/learned.md")).toContain("signals: 1");
     expect((await run(["learn"], model().client, ["y"])).log).toContain("Nothing new to learn from yet");
 
-    // Approved conventions and the stack now shape verification prompts.
+    // Not yet on main: a branch can't add rules for its own review.
+    const early = model(verdict);
+    await run(["verify"], early.client);
+    expect(early.prompts[0]).not.toContain("Don't flag missing rollback plans");
+
+    // Once merged into main, the approved conventions and the stack shape verification prompts.
+    git("stash", "-q");
+    git("checkout", "-q", "main");
+    git("add", ".vouch/learned.md", ".vouch/profile.md");
+    git("commit", "-q", "-m", "approve conventions");
+    git("checkout", "-q", "feat/7-refunds");
+    git("merge", "-q", "main");
+    git("stash", "pop", "-q");
     const next = model(verdict);
     await run(["verify"], next.client);
     expect(next.prompts[0]).toContain("## This repository");

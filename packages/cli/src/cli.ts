@@ -15,7 +15,8 @@ Usage:
             [--title "..."] [--body "..."] [--id name] [--no-interview] [--dry-run] [--force]
   vouch verify [contract]            verify this branch's change against its contract
             [--base main] [--json] [--out packet.json] [--fail-on fail|attention|never]
-            [--test-context-kb 24] [--suggest-tests] [--write-tests]
+            [--test-context-kb 24] [--suggest-tests] [--write-tests] [--test-results junit.xml|dir]
+            [--max-diff-kb 300]
   vouch refine [contract]            tidy a contract in place, after showing the diff (no model calls)
             [--yes] [--check]
   vouch check [files...]             validate contract files (no model calls)
@@ -58,6 +59,8 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
         "fail-on": { type: "string", default: "fail" },
         "test-context-kb": { type: "string", default: "24" },
         "suggest-tests": { type: "boolean", default: false },
+        "test-results": { type: "string", multiple: true },
+        "max-diff-kb": { type: "string" },
         "write-tests": { type: "boolean", default: false },
         model: { type: "string" },
         effort: { type: "string" },
@@ -120,6 +123,8 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
           testContextKb: Number(values["test-context-kb"]),
           json: values.json,
           suggestTests: values["suggest-tests"],
+          ...(values["test-results"]?.length ? { testResults: values["test-results"] } : {}),
+          ...(values["max-diff-kb"] ? { maxDiffKb: Number(values["max-diff-kb"]) } : {}),
           writeTests: values["write-tests"],
           failOn,
         });

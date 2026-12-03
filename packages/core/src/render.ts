@@ -30,6 +30,14 @@ export function renderPacketMarkdown(packet: ProofPacket, contract: IntentContra
       : []),
     "",
     ...(packet.verdictReasons.length ? ["**Why this verdict:** " + packet.verdictReasons.join("; "), ""] : []),
+    ...(packet.contractCheck?.status === "changed"
+      ? [`**⚠ Contract edited in this change.** Judged against the version on \`${packet.contractCheck.ref ?? "the target branch"}\`. Edits to review:`, ...packet.contractCheck.edits.map((e) => `- ${e}`), ""]
+      : packet.contractCheck?.status === "new"
+        ? ["**New contract.** It only exists in this change, so nobody has reviewed it yet: read it before trusting this packet.", ""]
+        : []),
+    ...(packet.testRun
+      ? [`**CI test results:** ${packet.testRun.passed} passed · ${packet.testRun.failed} failed · ${packet.testRun.skipped} skipped${packet.testRun.failing.length ? ` — failed: ${packet.testRun.failing.slice(0, 5).map((n) => `\`${n}\``).join(", ")}` : ""}`, ""]
+      : []),
     "| | Criterion | Evidence |",
     "|---|---|---|",
     ...packet.criteria.map((c) => {

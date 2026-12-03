@@ -25,9 +25,19 @@ export const ContractSource = z.object({
  * the executing agent must stay inside. Stored as `.vouch/intents/<id>.md`:
  * YAML frontmatter (machine-readable) + markdown body (free-form context).
  */
+/** Safe contract ids: one path segment, no traversal. */
+export const CONTRACT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+export function isSafeContractId(id: string): boolean {
+  return CONTRACT_ID.test(id) && !id.includes("..");
+}
+
 export const IntentContract = z.object({
   vouch: z.literal(SPEC_VERSION),
-  id: z.string().min(1),
+  /** Also the file name (.vouch/intents/<id>.md), so it must be a safe single path segment. */
+  id: z
+    .string()
+    .regex(CONTRACT_ID, "use letters, digits, '.', '_' or '-' (it becomes a file name), starting with a letter or digit")
+    .refine((id) => !id.includes(".."), "can't contain '..'"),
   title: z.string().min(1),
   intent: z.string().min(1),
   risk: RiskTier,

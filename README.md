@@ -51,7 +51,7 @@ git add .vouch && git commit -m "Add Vouch contract"
 
 **Staying up to date:** run `pnpm run update` in the `vouch` folder (`git pull`, install, rebuild). The `vouch` command is a link to your checkout, so you never need to reinstall it. `pnpm run unsetup` removes the command.
 
-Secrets can go in a `.env` file in the folder you run Vouch from (see [.env.example](.env.example)). Variables already set in your shell always win.
+`ANTHROPIC_API_KEY`, `GITHUB_TOKEN`, `VOUCH_MODEL` and `VOUCH_BACKEND` can go in a `.env` file in the folder you run Vouch from (see [.env.example](.env.example)); variables already set in your shell always win. Nothing else is read from `.env`: a repository you clone could otherwise redirect your API key (`ANTHROPIC_BASE_URL`) or swap the program Vouch runs (`VOUCH_CLAUDE_BIN`). Set those in your shell.
 
 ### Troubleshooting
 
@@ -112,6 +112,8 @@ For your own local runs, add `--backend claude-code` (or set `VOUCH_BACKEND=clau
 - Run it from your own terminal. Claude Code refuses to start inside another Claude Code session, and Vouch respects that.
 - `ANTHROPIC_API_KEY` is removed from the child process, so the call can't silently bill API credits.
 - Personal use only. Anthropic doesn't allow products to offer claude.ai login to their users, so the GitHub Action and anything you ship use API keys (`--backend api`, the default).
+
+`verify` judges your work against the contract **as the target branch has it**. If your change also edits the contract, the edit is shown and flagged rather than applied, so a change (or an agent) can't loosen its own rules. The same goes for approved conventions, the profile and packs. Pass `--test-results <junit.xml or folder>` from your test run, and failed or skipped tests stop counting as proof. Diffs over `--max-diff-kb` (default 300) are refused before any model call.
 
 `verify` compares your work with the merge-base of `--base` (default: origin's default branch, else `main`). It includes uncommitted edits and new untracked files, and leaves out `.vouch/` itself. It also gives the verifier related tests from the merge-base as context. Without an argument it picks the only contract, or the one whose id or number appears in the branch name. Exit code 1 means the verdict tripped `--fail-on` (default `fail`), so it can gate CI. Each run prints its token use and approximate cost.
 
@@ -188,6 +190,8 @@ It learns from four signals, recorded in `.vouch/signals.jsonl`:
 - reverts of work done under a contract;
 - whether drafted tests were kept, edited or deleted.
 
+Approved conventions take effect once `learned.md` is merged into your base branch: a change can never add rules for its own review. `vouch learn` shows who recorded the evidence behind a proposal, and warns when one person supplied most of it.
+
 `vouch learn` writes `.vouch/profile.md` (the detected languages, frameworks, test layout and CI) and proposes changes to `.vouch/learned.md` (team conventions), showing the diff. Nothing takes effect until a person approves it. Without a terminal, the proposal is written to `learned.proposed.md` for review in a pull request. Approved conventions and the profile are added to every later prompt, each step getting only the conventions that apply to it. Commit `.vouch/`, except the gitignored `.cache/`, so the team and CI share what Vouch has learned.
 
 ## GitHub Action
@@ -198,7 +202,13 @@ Run `vouch init --action` in your project (or copy [examples/workflows/vouch.yml
 2. Posts the Proof Packet as a PR comment. Re-runs update that comment instead of adding new ones. It also writes the packet to the job summary.
 3. Passes or fails the check by the `fail-on` input (`fail` by default, also `attention` or `never`).
 
-A PR without a contract gets a short note and passes, unless `require-contract: "true"`. The checkout needs `fetch-depth: 0`. The Action always uses the API: subscription login isn't allowed in CI or products.
+A PR in a repository with no contracts gets a short note and passes, unless `require-contract: "true"`. An ambiguous contract (several, none named) fails. Other inputs:
+- `new-contract: review` (default): a contract that only exists in the PR raises the verdict to *attention* until it's reviewed and merged.
+- `test-results`: JUnit XML from an earlier test step, so failing tests count against the change.
+- `max-diff-kb`: skip huge PRs.
+- `comment-author`: if you pass your own token.
+
+The example workflow cancels an outdated run when you push again. The checkout needs `fetch-depth: 0`. The Action always uses the API: subscription login isn't allowed in CI or products.
 
 **While this repository is private,** `uses: manozcodes/vouch@main` only works in other repositories owned by the same account, after enabling *Settings → Actions → General → Access* on this repository. Friends with their own repositories can use the CLI locally for now; the Action works for everyone once the repository (or a published copy of the Action) is public.
 

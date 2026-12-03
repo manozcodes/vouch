@@ -105,6 +105,13 @@ describe("user packs", () => {
     expect(mine.isTestSource("tests/test_orders.py")).toBe(false);
   });
 
+  it("refuse patterns that could hang CI (loophole 10)", () => {
+    expect(() => new Ecosystems([{ id: "slow", name: "Slow", imports: ["^(a+)+$"] }])).toThrow(/nests quantifiers/);
+    expect(() => new Ecosystems([{ id: "slow", name: "Slow", topLevel: ["^(\\w*)*x"] }])).toThrow(/nests quantifiers/);
+    expect(() => new Ecosystems([{ id: "long", name: "Long", imports: ["a".repeat(301)] }])).toThrow(/longer than 300/);
+    expect(eco.importNames("a.ts", `import { A } from '${"x".repeat(5000)}';`)).toEqual([]); // very long lines are skipped
+  });
+
   it("report a bad regex with the pack's name", () => {
     expect(() => new Ecosystems([{ id: "bad", name: "Bad", imports: ["(unclosed"] }])).toThrow(/Pack "bad": invalid regex/);
   });

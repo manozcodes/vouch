@@ -6,11 +6,15 @@ import {
   RiskTier,
   serializeContract,
   SPEC_VERSION,
+  type ContractCheck,
   type IntentContract,
   type ProofPacket,
 } from "@vouchdev/spec";
 import type { ExistingTest } from "./context.ts";
+import { randomBytes } from "node:crypto";
+import { FENCE_RULE, fence, injectionSignals } from "./injection.ts";
 import { renderImpactForPrompt, type Impact } from "./impact.ts";
+import { renderTestRunForPrompt, skippedOrFocusedTests, statusOfEvidence, type TestRunSummary } from "./test-results.ts";
 import { changedFilesFromDiff, isTestFile } from "./diff.ts";
 import { LlmError, structuredCall, type LlmOptions } from "./llm.ts";
 
@@ -54,6 +58,8 @@ Also assess risk independently of the contract's declared tier. Changes are most
 
 summary: two sentences a busy reviewer reads first — what the change does and the single most important thing to check.
 
+${FENCE_RULE}
+
 Return exactly one result per criterion id in the contract, in the same order.`;
 
 export interface VerifyInput {
@@ -62,27 +68,40 @@ export interface VerifyInput {
   subject: ProofPacket["subject"];
   /** Related tests that already existed before the change (see selectExistingTests). */
   existingTests?: ExistingTest[];
+  /** CI test results (JUnit), if available: failures raise the verdict, failed/skipped evidence is downgraded. */
+  testRun?: TestRunSummary;
   /** Repository profile and approved team conventions (see repoGuidance). */
   guidance?: string;
   /** Computed blast radius (see analyzeImpact). */
   impact?: Impact;
+  /** Which contract version this is (from the target branch, edited by the change, or new). */
+  contractCheck?: ContractCheck;
+  /** Contracts that are new in the change raise the verdict to attention (CI default). */
+  newContractNeedsReview?: boolean;
+  /** Deterministic findings that need a person (skipped tests, failing test results, injection-like text). */
+  flags?: string[];
 }
 
 export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
   const changedFiles = changedFilesFromDiff(input.diff);
   const testFiles = changedFiles.filter(isTestFile);
+  // The diff and the tests are the change author's words: fence them with a per-run id.
+  const id = randomBytes(6).toString("hex");
   const user = [
     `## Intent Contract\n\n${serializeContract(input.contract)}`,
     `## Changed files (${changedFiles.length}; ${testFiles.length} look like tests)\n${changedFiles.map((f) => `- ${f}${isTestFile(f) ? "  [test]" : ""}`).join("\n")}`,
-    `## Diff\n\n\`\`\`diff\n${input.diff}\n\`\`\``,
+    `## Diff\n\n${fence("diff", `\`\`\`diff\n${input.diff}\n\`\`\``, id).text}`,
     ...(input.impact ? [renderImpactForPrompt(input.impact)] : []),
+    ...(input.testRun ? [renderTestRunForPrompt(input.testRun)] : []),
     ...(input.guidance ? [input.guidance] : []),
     ...(input.existingTests?.length
       ? [
           `## Existing tests at the base commit (${input.existingTests.length}; NOT part of this change, they passed before it)\n\n` +
-            input.existingTests
-              .map((t) => `### ${t.path}${t.truncated ? " (truncated)" : ""}\n\n\`\`\`\n${t.content}\n\`\`\``)
-              .join("\n\n"),
+            fence(
+              "existing-tests",
+              input.existingTests.map((t) => `### ${t.path}${t.truncated ? " (truncated)" : ""}\n\n\`\`\`\n${t.content}\n\`\`\``).join("\n\n"),
+              id,
+            ).text,
         ]
       : []),
   ].join("\n\n");
@@ -95,13 +114,26 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
 
   const criteria = input.contract.criteria.map((c) => {
     const r = byId.get(c.id)!;
+    const evidence = r.evidence.map((e) => ({ file: e.file, note: e.note, ...(e.test ? { test: e.test } : {}) }));
+    // By rule, not by the model: evidence that CI reports as failed or skipped can't prove anything.
+    const broken = input.testRun ? evidence.filter((e) => ["failed", "skipped"].includes(statusOfEvidence(input.testRun!, e) ?? "")) : [];
+    const downgrade = r.status === "proven" && broken.length > 0;
     return {
       id: c.id,
-      status: r.status,
-      reasoning: r.reasoning,
-      evidence: r.evidence.map((e) => ({ file: e.file, note: e.note, ...(e.test ? { test: e.test } : {}) })),
+      status: downgrade ? ("weak" as const) : r.status,
+      reasoning: downgrade
+        ? `${r.reasoning} [Vouch: downgraded from proven: CI reports ${broken.map((e) => `"${e.test}"`).join(", ")} as failed or skipped.]`
+        : r.reasoning,
+      evidence,
     };
   });
+  // Deterministic findings that always need a person.
+  const flags = [
+    ...injectionSignals(input.diff),
+    ...skippedOrFocusedTests(input.diff),
+    ...(input.testRun?.failed ? [`${input.testRun.failed} test(s) failed in the CI results (${input.testRun.failing.slice(0, 3).join("; ")}${input.testRun.failed > 3 ? "; …" : ""})`] : []),
+    ...(input.flags ?? []),
+  ];
   const scope = checkScope(input.contract, changedFiles);
   // The stricter of the declared and assessed risk wins: a contract can't talk its way out of review.
   const order = { low: 0, medium: 1, high: 2 } as const;
@@ -116,7 +148,13 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
         }
       : {}),
   };
-  const { verdict, reasons } = computeVerdict({ criteria, scope, risk });
+  const { verdict, reasons } = computeVerdict({
+    criteria,
+    scope,
+    risk,
+    ...(input.contractCheck ? { contract: { status: input.contractCheck.status, newNeedsReview: input.newContractNeedsReview ?? false } } : {}),
+    ...(flags.length ? { flags } : {}),
+  });
 
   const packet: ProofPacket = {
     vouch: SPEC_VERSION,
@@ -130,6 +168,10 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
     verdict,
     verdictReasons: reasons,
     summary: data.summary,
+    ...(input.contractCheck ? { contractCheck: input.contractCheck } : {}),
+    ...(input.testRun
+      ? { testRun: { passed: input.testRun.passed, failed: input.testRun.failed, skipped: input.testRun.skipped, failing: input.testRun.failing.slice(0, 20) } }
+      : {}),
   };
   return { packet, usage };
 }

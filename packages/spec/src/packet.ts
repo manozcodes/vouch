@@ -48,6 +48,22 @@ export const RiskResult = z.object({
 });
 export type RiskResult = z.infer<typeof RiskResult>;
 
+/**
+ * Which version of the contract the change was judged against. A change must not be able to
+ * rewrite the rules it is judged by, so the target branch's version wins when it exists.
+ * - base:    the contract on the target branch, unchanged by this change
+ * - changed: this change also edits the contract; judged against the target branch's version
+ * - new:     the contract only exists in this change; nobody has reviewed it yet
+ */
+export const ContractCheck = z.object({
+  status: z.enum(["base", "changed", "new"]),
+  /** The target branch (e.g. origin/main) the trusted version came from. */
+  ref: z.string().optional(),
+  /** What this change edits in the contract (status "changed"). */
+  edits: z.array(z.string()).default([]),
+});
+export type ContractCheck = z.infer<typeof ContractCheck>;
+
 /** A test drafted for a criterion the change didn't prove. Never counts as evidence until it runs. */
 export const SuggestedTest = z.object({
   criterionIds: z.array(z.string()),
@@ -79,6 +95,10 @@ export const ProofPacket = z.object({
   summary: z.string(),
   /** Drafted tests for unproven or weak criteria (vouch verify --suggest-tests). */
   suggestedTests: z.array(SuggestedTest).optional(),
+  /** Which contract version the change was judged against (see ContractCheck). */
+  contractCheck: ContractCheck.optional(),
+  /** CI test results the packet took into account (vouch verify --test-results). */
+  testRun: z.object({ passed: z.number(), failed: z.number(), skipped: z.number(), failing: z.array(z.string()) }).optional(),
   manualChecks: z.array(z.object({ criterionId: z.string(), steps: z.string() })).optional(),
 });
 export type ProofPacket = z.infer<typeof ProofPacket>;
@@ -95,6 +115,10 @@ export function computeVerdict(input: {
   criteria: Pick<CriterionResult, "id" | "status">[];
   scope: ScopeResult;
   risk: Pick<RiskResult, "tier">;
+  /** Edited or brand-new contracts need a person (a change can't approve its own rules). */
+  contract?: { status: ContractCheck["status"]; newNeedsReview?: boolean };
+  /** Deterministic findings that always need a person: skipped tests, failing test results, injection-like text. */
+  flags?: string[];
 }): { verdict: Verdict; reasons: string[] } {
   const { criteria, scope, risk } = input;
   const unproven = criteria.filter((c) => c.status === "unproven").map((c) => c.id);
@@ -128,6 +152,18 @@ export function computeVerdict(input: {
   if (risk.tier === "high") {
     raise("attention");
     reasons.push("high-risk change");
+  }
+  if (input.contract?.status === "changed") {
+    raise("attention");
+    reasons.push("this change also edits its own contract; judged against the target branch's version, and the edit needs review");
+  }
+  if (input.contract?.status === "new" && input.contract.newNeedsReview) {
+    raise("attention");
+    reasons.push("the contract is new in this change; a person should review it before trusting this verdict");
+  }
+  for (const f of input.flags ?? []) {
+    raise("attention");
+    reasons.push(f);
   }
   return { verdict, reasons };
 }

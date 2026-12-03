@@ -8,11 +8,29 @@ import { structuredCall, type LlmOptions } from "./llm.ts";
  * .vouch/signals.jsonl (committed, reviewable). `vouch learn` turns them into *proposed*
  * conventions; a human approves them into .vouch/learned.md before they shape any prompt.
  */
-export type Signal =
+export type Signal = (
   | { key: string; type: "feedback"; at: string; contract: string; finding: string; kind: string; text: string; verdict: "confirm" | "dismiss"; reason?: string }
   | { key: string; type: "contract-edit"; at: string; contract: string; changes: string[] }
   | { key: string; type: "outcome"; at: string; contract?: string; commit: string; revertedBy: string; reason: string; packetVerdict?: string }
-  | { key: string; type: "suggested-test"; at: string; contract: string; path: string; fate: "kept" | "edited" | "deleted" };
+  | { key: string; type: "suggested-test"; at: string; contract: string; path: string; fate: "kept" | "edited" | "deleted" }
+) & {
+  /** Who recorded it (git user.name). signals.jsonl is plain text anyone can edit in a change, so
+   * proposals show whose evidence they rest on. */
+  by?: string;
+};
+
+/** Who the evidence behind a proposal comes from, and a warning if one person dominates it. */
+export function signalProvenance(signals: Signal[]): { counts: [string, number][]; warning?: string } {
+  const counts = new Map<string, number>();
+  for (const s of signals) counts.set(s.by ?? "unknown", (counts.get(s.by ?? "unknown") ?? 0) + 1);
+  const sorted = [...counts].sort((a, b) => b[1] - a[1]);
+  const [top, n] = sorted[0] ?? ["", 0];
+  const warning =
+    signals.length >= 5 && n / signals.length > 0.7 && sorted.length >= 1
+      ? `${n} of ${signals.length} new signals come from ${top}; make sure they reflect the team, not one person (or one edited file)`
+      : undefined;
+  return { counts: sorted, ...(warning ? { warning } : {}) };
+}
 
 /** How a person changed a drafted contract before committing it: the clearest record of their intent style. */
 export function contractEdits(draft: IntentContract, final: IntentContract): string[] {
