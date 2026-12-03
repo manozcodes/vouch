@@ -93,6 +93,39 @@ beforeEach(() => {
   git(root, "commit", "-q", "-m", "init");
 });
 
+describe(".env loading", () => {
+  it("fills unset variables from .env and never overrides the shell", async () => {
+    const { loadDotEnv } = await import("./entry-env.ts");
+    writeFileSync(join(root, ".env"), '# c\nA="from file"\nexport B=b\nC=\nD=file\n');
+    const env: NodeJS.ProcessEnv = { D: "shell" };
+    loadDotEnv(join(root, ".env"), env);
+    expect(env).toEqual({ A: "from file", B: "b", D: "shell" });
+  });
+});
+
+describe("vouch init --action", () => {
+  it("adds .vouch/, a gitignore for the cache and a ready-to-use workflow, without overwriting", async () => {
+    const h = harness(root, fakeModel().client);
+    expect(await main(["init", "--action"], h.ctxFor)).toBe(0);
+    const wf = readFileSync(join(root, ".github/workflows/vouch.yml"), "utf8");
+    expect(wf).toContain("anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}");
+    expect(wf).toContain("fetch-depth: 0");
+    expect(readFileSync(join(root, ".vouch/.gitignore"), "utf8")).toBe(".cache/\n");
+    expect(h.log.join("\n")).toContain("Next:");
+    writeFileSync(join(root, ".github/workflows/vouch.yml"), "mine");
+    const again = harness(root, fakeModel().client);
+    expect(await main(["init", "--action"], again.ctxFor)).toBe(0);
+    expect(readFileSync(join(root, ".github/workflows/vouch.yml"), "utf8")).toBe("mine");
+    expect(again.log.join("\n")).toContain("already exists");
+  });
+
+  it("shows the help for a bare `vouch` and exits 0", async () => {
+    const h = harness(root, fakeModel().client);
+    expect(await main([], h.ctxFor)).toBe(0);
+    expect(h.out.join("\n")).toContain("vouch doctor");
+  });
+});
+
 describe("vouch init and check", () => {
   it("creates .vouch/intents and validates contracts without model calls", async () => {
     const { client } = fakeModel();

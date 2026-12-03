@@ -46,13 +46,69 @@ drafted contracts, reverts, and which drafted tests were kept. Conventions take 
 a person approves them. \`packs/\` holds custom ecosystem packs for languages Vouch doesn't know.
 `;
 
-/** `vouch init`: create .vouch/intents. Idempotent. */
-export function init(ctx: Ctx): void {
+/** The workflow `vouch init --action` adds: verify every PR and post the Proof Packet. */
+export const ACTION_WORKFLOW = `# Added by \`vouch init --action\`. Needs an ANTHROPIC_API_KEY repository secret
+# (Settings → Secrets and variables → Actions).
+name: Vouch
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write # to post the Proof Packet comment
+
+jobs:
+  vouch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Vouch compares the PR with the merge-base of its target branch
+      - uses: manozcodes/vouch@main
+        with:
+          anthropic-api-key: \${{ secrets.ANTHROPIC_API_KEY }}
+          fail-on: fail # or "attention" to gate harder, "never" to only comment
+`;
+
+/** `vouch init`: create .vouch/ (and, with --action, a GitHub workflow). Idempotent; never overwrites. */
+export function init(ctx: Ctx, opts: { action?: boolean } = {}): void {
   const repo = new LocalRepo(ctx.cwd);
+  const created: string[] = [];
+  if (!existsSync(repo.path(INTENTS_DIR))) created.push(`${INTENTS_DIR}/`);
   mkdirSync(repo.path(INTENTS_DIR), { recursive: true });
   const readme = repo.path(VOUCH_DIR, "README.md");
-  if (!existsSync(readme)) writeFileSync(readme, VOUCH_README);
-  ctx.log(`Ready: ${INTENTS_DIR}/. Next: vouch new --issue <number>, or vouch new --title "..."`);
+  if (!existsSync(readme)) {
+    writeFileSync(readme, VOUCH_README);
+    created.push(`${VOUCH_DIR}/README.md`);
+  }
+  const ignore = repo.path(VOUCH_DIR, ".gitignore");
+  if (!existsSync(ignore)) {
+    writeFileSync(ignore, ".cache/\n");
+    created.push(`${VOUCH_DIR}/.gitignore`);
+  }
+  if (opts.action) {
+    const wf = repo.path(".github", "workflows", "vouch.yml");
+    if (existsSync(wf)) ctx.log(".github/workflows/vouch.yml already exists; left it alone.");
+    else {
+      mkdirSync(dirname(wf), { recursive: true });
+      writeFileSync(wf, ACTION_WORKFLOW);
+      created.push(".github/workflows/vouch.yml");
+    }
+  }
+  ctx.log(created.length ? `Created: ${created.join(", ")}` : "Vouch is already set up here.");
+  ctx.log(
+    [
+      "",
+      "Next:",
+      '  1. vouch new --title "what should change"   draft an Intent Contract (or --issue 42)',
+      "  2. do the work (you or any agent), then:",
+      "     vouch verify                               check the change against its contract",
+      "  3. git add .vouch && git commit              share contracts and what Vouch learns",
+      ...(opts.action ? ["", "For the workflow: add an ANTHROPIC_API_KEY secret in the repo's Settings → Secrets and variables → Actions."] : ["", "Optional: vouch init --action   adds a GitHub workflow that checks every PR."]),
+      "Problems? vouch doctor",
+    ].join("\n"),
+  );
 }
 
 export interface NewOptions {

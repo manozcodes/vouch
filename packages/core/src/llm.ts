@@ -38,6 +38,30 @@ export interface StructuredResult<T> {
   backend: Backend;
 }
 
+/**
+ * Turn the API failures new users hit into the next step to take. Anything unrecognised is
+ * passed through unchanged.
+ */
+export function friendlyApiError(e: unknown, model: string): Error {
+  const status = (e as { status?: number }).status;
+  const msg = e instanceof Error ? e.message : String(e);
+  const check = "Run `vouch doctor` to check your setup.";
+  if (status === 401 || /authentication|api[-_ ]?key|x-api-key|auth token/i.test(msg)) {
+    return new LlmError(
+      `No working Anthropic credentials. Set ANTHROPIC_API_KEY (console.anthropic.com → API keys), run \`ant auth login\`, or use your Claude plan with --backend claude-code. ${check}`,
+    );
+  }
+  if (/credit balance is too low/i.test(msg)) {
+    return new LlmError(`Your Anthropic API credit balance is too low. Add credits at console.anthropic.com → Billing, or use your Claude plan with --backend claude-code.`);
+  }
+  if (status === 429) return new LlmError("Rate limited by the Anthropic API. Wait a minute and retry, or lower --concurrency.");
+  if (status === 404 || /not_found_error|model.*not (found|available)/i.test(msg)) {
+    return new LlmError(`Model "${model}" isn't available to your account. Pass --model with one you can use, or set VOUCH_MODEL.`);
+  }
+  if (status === 529 || status === 503) return new LlmError("The Anthropic API is overloaded right now. Retry in a minute.");
+  return e instanceof Error ? e : new Error(msg);
+}
+
 export function resolveBackend(opts: LlmOptions = {}): Backend {
   const b = opts.backend ?? (process.env.VOUCH_BACKEND as Backend | undefined) ?? "api";
   if (b !== "api" && b !== "claude-code") throw new LlmError(`Unknown backend "${b}" (expected api or claude-code)`);
@@ -56,16 +80,21 @@ export async function structuredCall<S extends z.ZodType>(
 ): Promise<StructuredResult<z.infer<S>>> {
   if (resolveBackend(opts) === "claude-code") return claudeCodeCall(schema, params, opts);
 
-  const client = opts.client ?? new Anthropic();
-  const response = await client.beta.messages.parse({
-    model: opts.model ?? DEFAULT_MODEL,
-    max_tokens: 16000,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
-    output_config: { effort: opts.effort ?? "high", format: zodOutputFormat(schema) },
-    system: params.system,
-    messages: [{ role: "user", content: params.user }],
-  });
+  let response;
+  try {
+    const client = opts.client ?? new Anthropic();
+    response = await client.beta.messages.parse({
+      model: opts.model ?? DEFAULT_MODEL,
+      max_tokens: 16000,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      output_config: { effort: opts.effort ?? "high", format: zodOutputFormat(schema) },
+      system: params.system,
+      messages: [{ role: "user", content: params.user }],
+    });
+  } catch (e) {
+    throw friendlyApiError(e, opts.model ?? DEFAULT_MODEL);
+  }
 
   if (response.stop_reason === "refusal") {
     throw new LlmError(`Model declined the request (${response.stop_details?.category ?? "unspecified"}).`);

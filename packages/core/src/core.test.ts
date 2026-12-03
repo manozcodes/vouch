@@ -226,3 +226,15 @@ describe("existing test context", () => {
     expect(prompt).toContain("### test/old.test.ts");
   });
 });
+
+describe("friendly API errors", () => {
+  it("turns common failures into next steps", async () => {
+    const failing = (err: unknown) => ({ beta: { messages: { parse: async () => { throw err; } } } }) as unknown as Anthropic;
+    const call = (err: unknown) => verifyChange({ contract, diff: DIFF, subject: { repo: "a/b" } }, { client: failing(err) });
+    await expect(call(Object.assign(new Error("401 invalid x-api-key"), { status: 401 }))).rejects.toThrow(/ANTHROPIC_API_KEY.*ant auth login.*--backend claude-code.*vouch doctor/);
+    await expect(call(Object.assign(new Error('400 {"message":"Your credit balance is too low to access the Anthropic API."}'), { status: 400 }))).rejects.toThrow(/Add credits at console\.anthropic\.com/);
+    await expect(call(Object.assign(new Error("429"), { status: 429 }))).rejects.toThrow(/Rate limited/);
+    await expect(call(Object.assign(new Error("404 not_found_error"), { status: 404 }))).rejects.toThrow(/isn't available to your account/);
+    await expect(call(new Error("socket hang up"))).rejects.toThrow("socket hang up");
+  });
+});

@@ -2,7 +2,66 @@
 
 > Every agent change, vouched for.
 
-A human gives the intent, any agent does the work, and Vouch proves the result so the human can own it. See [BRIEF.md](BRIEF.md) for the product.
+You write down what a change should do (an **Intent Contract**). You or any agent does the work. Vouch checks the result against the contract and gives you a **Proof Packet**: which criteria are proven by tests, what could break, and what's out of scope, so you can sign off in a minute.
+
+Vouch works with any language or stack, runs locally or as a GitHub Action, and learns your team's conventions over time (only with your approval).
+
+## Quick start
+
+**You need:** Node.js 20+ (22 recommended), git, and one way to reach Claude:
+
+| Option | Costs | Set up |
+|---|---|---|
+| Anthropic API key | API credits | `export ANTHROPIC_API_KEY=…` from [console.anthropic.com](https://console.anthropic.com) |
+| `ant` CLI login | API credits | `ant auth login` |
+| Your Claude Pro/Max plan | your plan's limits | Claude Code 2.1.280+ and `claude` logged in; then use `--backend claude-code` |
+
+**1. Get the code.** This repository is private; ask the owner to add you as a collaborator first.
+
+```bash
+git clone https://github.com/manozcodes/vouch.git
+cd vouch
+corepack enable          # gives you the pinned pnpm version
+pnpm run setup           # install, build, and put `vouch` on your PATH
+```
+
+**2. Check everything is ready.**
+
+```bash
+vouch doctor
+```
+
+It checks Node, git, GitHub login, your Claude access and the current repository, and prints the exact fix for anything missing. It makes no model calls.
+
+**3. Use it on your own project.**
+
+```bash
+cd ~/code/your-project
+vouch init                                  # creates .vouch/ (add --action for a GitHub workflow)
+vouch new --title "Let support refund single items"
+#   …answer a few questions, review .vouch/intents/<id>.md…
+#   …do the work, or have an agent do it…
+vouch verify                                # Proof Packet for your branch, uncommitted work included
+git add .vouch && git commit -m "Add Vouch contract"
+```
+
+**Staying up to date:** run `pnpm run update` in the `vouch` folder (`git pull`, install, rebuild). The `vouch` command is a link to your checkout, so you never need to reinstall it. `pnpm run unsetup` removes the command.
+
+Secrets can go in a `.env` file in the folder you run Vouch from (see [.env.example](.env.example)). Variables already set in your shell always win.
+
+### Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `vouch: command not found` after setup | npm's global bin isn't on your PATH: add `$(npm config get prefix)/bin` to it, or use nvm (which handles this) |
+| `EACCES` during `pnpm run setup` | Your npm global folder needs sudo. Use nvm, or run `npm config set prefix ~/.npm-global` and add `~/.npm-global/bin` to PATH |
+| `corepack: command not found` | `npm install -g corepack`, then `corepack enable` |
+| `pnpm setup` did something else | That's pnpm's built-in command; use `pnpm run setup` |
+| "No working Anthropic credentials" | Set `ANTHROPIC_API_KEY`, run `ant auth login`, or use `--backend claude-code`. `vouch doctor` shows which is missing |
+| "credit balance is too low" | Add credits in the Anthropic Console (Billing), or use your Claude plan: `--backend claude-code` |
+| "can't run inside a Claude Code session" | The Claude-plan backend can't start inside Claude Code; run from a normal terminal or use `--backend api` |
+| "Could not find a base branch" | Pass `--base <branch>` to `vouch verify`, or run `git remote set-head origin --auto` |
+| Something else | Run `vouch doctor` and include its output when you ask |
 
 ## Packages
 
@@ -10,34 +69,30 @@ A human gives the intent, any agent does the work, and Vouch proves the result s
 |---|---|
 | `packages/spec` | **Open standard.** Intent Contract + Proof Packet schemas (zod), contract file parser/serializer, deterministic scope check and verdict policy. |
 | `packages/core` | Contract drafter, interviewer, independent verifier, ecosystem packs, computed impact (blast radius), repo profile, learning from signals, missing-test drafter, Proof Packet renderer. |
-| `packages/cli` | **Open.** `vouch` CLI (`init`, `new`, `verify`, `check`) and the GitHub Action's logic. Bundles to one file for `npx`. |
+| `packages/cli` | **Open.** `vouch` CLI and the GitHub Action's logic. Bundles to one dependency-free file. |
 | `action.yml` | **Open.** GitHub Action: verifies each PR and posts the Proof Packet as a comment and a check. |
-| `packages/backtest` | Backtests the verifier on merged open-source PRs: does Vouch flag the PRs that were later reverted? |
+| `packages/backtest` | Backtests the verifier on merged open-source PRs. |
 
-An example contract is in [examples/intents/142-refund-flow.md](examples/intents/142-refund-flow.md).
-
-## Develop
-
-```bash
-pnpm install
-pnpm test        # vitest, no API calls
-pnpm typecheck
-pnpm build       # bundles the CLI to packages/cli/dist/vouch.mjs (no dependencies; what `npx @vouchdev/cli` runs once published)
-```
+An example contract is in [examples/intents/142-refund-flow.md](examples/intents/142-refund-flow.md). To work on Vouch itself, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## CLI
 
+Run these inside the project you want to check. Inside the vouch repo itself, prefix them with `pnpm` (`pnpm vouch …`) to run the source directly.
+
 ```bash
-pnpm vouch init                      # create .vouch/intents/ in the repo you're in
-pnpm vouch new --issue 142           # asks up to 5 questions, then drafts .vouch/intents/142-<slug>.md
-pnpm vouch new --title "Partial refunds" --no-interview
-pnpm vouch verify                    # checks this branch against its contract, prints a Proof Packet
-pnpm vouch verify 142-refund-flow --fail-on attention --out packet.json
-pnpm vouch verify --suggest-tests    # also drafts the tests for unproven criteria (one extra call)
-pnpm vouch verify --write-tests      # ...and saves them as new files to review and run
-pnpm vouch refine 142-refund-flow    # tidies a contract in place after showing the diff; no model calls
-pnpm vouch refine --check            # CI: exit 1 if refine would change anything (never writes)
-pnpm vouch check                     # validates every contract; no model calls
+vouch doctor                         # is this machine and repo ready? (no model calls)
+vouch init [--action]                # create .vouch/ here; --action adds .github/workflows/vouch.yml
+vouch new --issue 142                # asks up to 5 questions, then drafts .vouch/intents/142-<slug>.md
+vouch new --title "Partial refunds" --no-interview
+vouch verify                         # checks this branch against its contract, prints a Proof Packet
+vouch verify 142-refund-flow --fail-on attention --out packet.json
+vouch verify --suggest-tests         # also drafts the tests for unproven criteria (one extra call)
+vouch verify --write-tests           # ...and saves them as new files to review and run
+vouch refine 142-refund-flow         # tidies a contract in place after showing the diff; no model calls
+vouch refine --check                 # CI: exit 1 if refine would change anything (never writes)
+vouch check                          # validates every contract; no model calls
+vouch feedback R2 dismiss "why"      # tell Vouch a finding was wrong (or confirm it was right)
+vouch learn                          # refresh the repo profile and propose team conventions
 ```
 
 `vouch refine` is rule-based and deterministic: running it twice changes nothing the second time, so `--check` right after `--yes` passes. It fixes whitespace, capitalisation and final punctuation, globs like `src/` (which match nothing) to `src/**`, and duplicate globs. It also raises `low` risk to `medium` when the scope reaches auth, payments, billing, migrations, security or secrets. Things that need judgement are printed as notes and never rewritten: vague words such as "properly" or "should work", repeated criteria, over-long criteria, missing scope, and globs that are both allowed and denied. Formatting-only differences don't count as changes, so hand-written files are left alone unless something real changes. If they do change, the note warns that YAML comments will be dropped.
@@ -80,10 +135,10 @@ topLevel: ['^pub fn (\w+)']
 Vouch learns per repository, only from evidence, and only with approval:
 
 ```bash
-pnpm vouch feedback R2 dismiss "we ship behind feature flags"   # judge a finding from the last packet
-pnpm vouch feedback AC1 confirm                                  # ids: AC1 (criterion), R1 (risk), S1 (signal), T1 (drafted test)
-pnpm vouch learn                                                 # refresh the profile, propose conventions, ask to approve
-pnpm vouch learn --no-propose                                    # profile and signals only, no model call
+vouch feedback R2 dismiss "we ship behind feature flags"   # judge a finding from the last packet
+vouch feedback AC1 confirm                                  # ids: AC1 (criterion), R1 (risk), S1 (signal), T1 (drafted test)
+vouch learn                                                 # refresh the profile, propose conventions, ask to approve
+vouch learn --no-propose                                    # profile and signals only, no model call
 ```
 
 It learns from four signals, recorded in `.vouch/signals.jsonl`:
@@ -96,13 +151,15 @@ It learns from four signals, recorded in `.vouch/signals.jsonl`:
 
 ## GitHub Action
 
-Copy [examples/workflows/vouch.yml](examples/workflows/vouch.yml) into `.github/workflows/` and add an `ANTHROPIC_API_KEY` repository secret. On each PR the Action:
+Run `vouch init --action` in your project (or copy [examples/workflows/vouch.yml](examples/workflows/vouch.yml) into `.github/workflows/`), then add an `ANTHROPIC_API_KEY` repository secret. On each PR the Action:
 
 1. Verifies the PR against its contract: the one named in the `contract` input, the only one, or the one named in the branch.
 2. Posts the Proof Packet as a PR comment. Re-runs update that comment instead of adding new ones. It also writes the packet to the job summary.
 3. Passes or fails the check by the `fail-on` input (`fail` by default, also `attention` or `never`).
 
-A PR without a contract gets a short note and passes, unless `require-contract: "true"`. The checkout needs `fetch-depth: 0`. The Action always uses the API: subscription login isn't allowed in CI or products. While this repository is private, only workflows in repositories with access to it can use `manozcodes/vouch@main`.
+A PR without a contract gets a short note and passes, unless `require-contract: "true"`. The checkout needs `fetch-depth: 0`. The Action always uses the API: subscription login isn't allowed in CI or products.
+
+**While this repository is private,** `uses: manozcodes/vouch@main` only works in other repositories owned by the same account, after enabling *Settings → Actions → General → Access* on this repository. Friends with their own repositories can use the CLI locally for now; the Action works for everyone once the repository (or a published copy of the Action) is public.
 
 ## Backtest
 

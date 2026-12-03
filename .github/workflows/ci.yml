@@ -1,0 +1,30 @@
+# Checks every push and pull request to Vouch itself. No model calls and no secrets needed:
+# the tests use a stand-in model.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - name: Smoke-test the bundled CLI
+        run: |
+          node packages/cli/dist/vouch.mjs --version
+          node packages/cli/dist/vouch.mjs check

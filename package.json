@@ -11,7 +11,11 @@
     "test": "vitest run",
     "backtest": "tsx packages/backtest/src/cli.ts",
     "vouch": "tsx packages/cli/src/bin.ts",
-    "build": "node scripts/build-cli.mjs"
+    "build": "node scripts/build-cli.mjs",
+    "setup": "pnpm install && pnpm build && npm install -g ./packages/cli && vouch --version",
+    "unsetup": "npm uninstall -g @vouchdev/cli",
+    "check": "pnpm typecheck && pnpm test && pnpm build",
+    "update": "git pull --ff-only && pnpm install && pnpm build && vouch --version"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

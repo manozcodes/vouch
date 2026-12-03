@@ -1,13 +1,15 @@
 import { parseArgs } from "node:util";
 import type { Backend, Effort } from "@vouchdev/core";
 import { check, init, newIntent, refine, verify, type FailOn } from "./commands.ts";
+import { doctor } from "./doctor.ts";
 import { feedback, learn } from "./learn.ts";
 import { defaultCtx, type Ctx } from "./context.ts";
 
 export const USAGE = `vouch: give the intent, let any agent do the work, prove the result.
 
 Usage:
-  vouch init                         create .vouch/intents/
+  vouch doctor                       check this machine and repo are ready (no model calls)
+  vouch init [--action]              set up .vouch/ here (--action also adds a GitHub workflow for PRs)
   vouch new [--issue 142]            draft an Intent Contract (asks a few questions first)
             [--title "..."] [--body "..."] [--id name] [--no-interview] [--dry-run] [--force]
   vouch verify [contract]            verify this branch's change against its contract
@@ -45,6 +47,7 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
         check: { type: "boolean", default: false },
         contract: { type: "string" },
         "no-propose": { type: "boolean", default: false },
+        action: { type: "boolean", default: false },
         "dry-run": { type: "boolean", default: false },
         force: { type: "boolean", default: false },
         base: { type: "string" },
@@ -80,13 +83,15 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
   }
   if (values.help || !cmd) {
     ctx.out(USAGE);
-    return values.help ? 0 : 2;
+    return 0;
   }
 
   try {
     switch (cmd) {
+      case "doctor":
+        return doctor(ctx);
       case "init":
-        init(ctx);
+        init(ctx, { action: values.action });
         return 0;
       case "new":
         await newIntent(ctx, {
