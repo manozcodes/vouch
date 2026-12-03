@@ -1,0 +1,71 @@
+name: Vouch
+description: Verify a pull request against its Intent Contract and post a Proof Packet (criteria evidence, risk, scope).
+author: manozcodes
+branding:
+  icon: check-circle
+  color: green
+
+inputs:
+  anthropic-api-key:
+    description: Anthropic API key used by the verifier. Store it as a repository secret.
+    required: true
+  contract:
+    description: Contract id or path in .vouch/intents/. Default - the only contract, or the one named in the branch.
+    required: false
+  fail-on:
+    description: Fail the check on "fail" verdicts (default), on "attention" too, or "never".
+    required: false
+    default: fail
+  require-contract:
+    description: Fail when the PR has no Intent Contract. Default false, so adopting Vouch doesn't block other PRs.
+    required: false
+    default: "false"
+  suggest-tests:
+    description: Draft tests for unproven criteria in the Proof Packet (one extra model call when there are gaps).
+    required: false
+    default: "false"
+  comment:
+    description: Post the Proof Packet as a PR comment (updated in place on re-runs).
+    required: false
+    default: "true"
+  model:
+    description: Model id. Default claude-opus-5-5.
+    required: false
+  effort:
+    description: low, medium or high. Default high.
+    required: false
+  github-token:
+    description: Token for the PR comment. Needs pull-requests write.
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+    - name: Install Vouch
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        corepack enable
+        pnpm install --frozen-lockfile --prod=false --silent
+    - name: Fetch the base branch
+      shell: bash
+      if: github.base_ref != ''
+      run: git fetch --no-tags --depth=200 origin "${{ github.base_ref }}"
+    - name: Verify and post the Proof Packet
+      shell: bash
+      env:
+        ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        VOUCH_BACKEND: api
+        INPUT_CONTRACT: ${{ inputs.contract }}
+        INPUT_FAIL-ON: ${{ inputs.fail-on }}
+        INPUT_REQUIRE-CONTRACT: ${{ inputs.require-contract }}
+        INPUT_SUGGEST-TESTS: ${{ inputs.suggest-tests }}
+        INPUT_COMMENT: ${{ inputs.comment }}
+        INPUT_MODEL: ${{ inputs.model }}
+        INPUT_EFFORT: ${{ inputs.effort }}
+        INPUT_GITHUB-TOKEN: ${{ inputs.github-token }}
+      run: '"${{ github.action_path }}/node_modules/.bin/tsx" "${{ github.action_path }}/packages/cli/src/action-main.ts"'

@@ -3,3 +3,4 @@ node_modules/
 backtest-data/
 .DS_Store
 *.log
+dist/

@@ -11,6 +11,8 @@ export interface Ctx {
   log: (text: string) => void;
   /** Ask a question; empty input returns `fallback`. Null when no human is present (CI, pipes). */
   ask: ((question: string, fallback: string) => Promise<string>) | null;
+  /** Show that a slow step is running; returns a function that ends the indicator. Optional. */
+  progress?: (label: string) => () => void;
 }
 
 export function defaultCtx(llm: LlmOptions): Ctx {
@@ -32,7 +34,32 @@ export function defaultCtx(llm: LlmOptions): Ctx {
           }
         }
       : null,
+    progress: process.stderr.isTTY ? ttyProgress : (label) => (process.stderr.write(`${label}…\n`), () => {}),
   };
+}
+
+/** "Drafting the contract… 12s", updated in place on a terminal; cleared when done. */
+function ttyProgress(label: string): () => void {
+  const start = Date.now();
+  const frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+  let i = 0;
+  const draw = () => process.stderr.write(`\r${frames[i++ % frames.length]} ${label}… ${Math.round((Date.now() - start) / 1000)}s `);
+  draw();
+  const timer = setInterval(draw, 250);
+  return () => {
+    clearInterval(timer);
+    process.stderr.write(`\r✓ ${label} (${Math.round((Date.now() - start) / 1000)}s)\x1b[K\n`);
+  };
+}
+
+/** Run `work` under the context's progress indicator, or a plain log line if it has none. */
+export async function withProgress<T>(ctx: Ctx, label: string, work: () => Promise<T>): Promise<T> {
+  const done = ctx.progress ? ctx.progress(label) : (ctx.log(`${label}…`), () => {});
+  try {
+    return await work();
+  } finally {
+    done();
+  }
 }
 
 /** One line of what a run used. API runs show an approximate price at Opus 5.5 list rates (USD per million tokens). */

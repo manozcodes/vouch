@@ -10,11 +10,13 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "backtest": "tsx packages/backtest/src/cli.ts",
-    "vouch": "tsx packages/cli/src/bin.ts"
+    "vouch": "tsx packages/cli/src/bin.ts",
+    "build": "node scripts/build-cli.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "@types/picomatch": "^4.0.3",
+    "esbuild": "0.28.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^3.2.7"

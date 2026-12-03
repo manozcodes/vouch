@@ -4,8 +4,8 @@ import { previewContext, reverdict, run } from "./run.ts";
 import { score } from "./score.ts";
 
 const USAGE = `Usage:
-  pnpm backtest collect <owner/repo> [--n 15] [--held-per-reverted 1] [--match-days 60] [--max-diff-kb 120] [--min-age-days 30] [--require-issue]
-  pnpm backtest run     <owner/repo> [--concurrency 3] [--limit N] [--prs 12,34] [--test-context-kb 24] [--reverify] [--model ID] [--effort high] [--backend api|claude-code]
+  pnpm backtest collect <owner/repo> [--n 15] [--held-per-reverted 1] [--match-days 60] [--max-diff-kb 120] [--min-age-days 30] [--require-issue] [--merged-after 2026-07-01]
+  pnpm backtest run     <owner/repo> [--concurrency 3] [--limit N] [--prs 12,34] [--test-context-kb 24] [--no-impact] [--reverify] [--model ID] [--effort high] [--backend api|claude-code]
   pnpm backtest context <owner/repo> [--prs 12,34] [--test-context-kb 24]   (preview the existing tests the verifier would see; no credits)
   pnpm backtest reverdict <owner/repo>   (re-apply scope + verdict rules offline; no API calls)
   pnpm backtest score   <owner/repo>
@@ -21,12 +21,14 @@ const { positionals, values } = parseArgs({
     "match-days": { type: "string", default: "60" },
     "max-diff-kb": { type: "string", default: "120" },
     "min-age-days": { type: "string", default: "30" },
+    "merged-after": { type: "string" },
     "require-issue": { type: "boolean", default: false },
     concurrency: { type: "string", default: "3" },
     limit: { type: "string" },
     prs: { type: "string" },
     "test-context-kb": { type: "string", default: "24" },
     reverify: { type: "boolean", default: false },
+    "no-impact": { type: "boolean", default: false },
     model: { type: "string" },
     effort: { type: "string" },
     backend: { type: "string" },
@@ -48,6 +50,7 @@ try {
       n: Number(values.n),
       maxDiffKb: Number(values["max-diff-kb"]),
       minAgeDays: Number(values["min-age-days"]),
+      ...(values["merged-after"] ? { mergedAfter: values["merged-after"] } : {}),
       requireIssue: values["require-issue"],
       heldPerReverted: Number(values["held-per-reverted"]),
       matchDays: Number(values["match-days"]),
@@ -63,6 +66,7 @@ try {
       prs: values.prs ? values.prs.split(",").map(Number) : undefined,
       testContextKb: Number(values["test-context-kb"]),
       reverify: values.reverify,
+      impact: !values["no-impact"],
       model: values.model,
       effort: values.effort as never,
       ...(values.backend ? { backend: values.backend as never } : {}),

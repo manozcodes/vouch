@@ -2,9 +2,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
   draftContract,
+  analyzeImpact,
   findExistingTests,
   interviewQuestions,
   renderPacketMarkdown,
+  suggestMissingTests,
   resolveBackend,
   verifyChange,
   withClarifications,
@@ -17,7 +19,7 @@ import {
   type IntentContract,
   type ProofPacket,
 } from "@vouchdev/spec";
-import { costLine, type Ctx } from "./context.ts";
+import { costLine, withProgress, type Ctx } from "./context.ts";
 import { fetchIssue, slugify, type Request } from "./issue.ts";
 import { INTENTS_DIR, LocalRepo, VOUCH_DIR } from "./repo.ts";
 
@@ -67,8 +69,7 @@ export async function newIntent(ctx: Ctx, opts: NewOptions): Promise<{ contract:
 
   let body = request.body;
   if (opts.interview && ctx.ask) {
-    ctx.log("Reading the request…");
-    const iv = await interviewQuestions({ repo: slug, request, repoLayout: layout }, ctx.llm);
+    const iv = await withProgress(ctx, "Reading the request", () => interviewQuestions({ repo: slug, request, repoLayout: layout }, ctx.llm));
     add(iv.usage);
     if (iv.questions.length) {
       ctx.log(`\n${iv.questions.length} question(s). Press enter to accept the suggested answer.\n`);
@@ -83,17 +84,18 @@ export async function newIntent(ctx: Ctx, opts: NewOptions): Promise<{ contract:
     }
   }
 
-  ctx.log("Drafting the contract…");
   const id = opts.id ?? (request.number ? `${request.number}-${slugify(request.title, 4)}` : slugify(request.title));
-  const drafted = await draftContract(
-    {
-      id,
-      repo: slug,
-      request: { title: request.title, body },
-      repoLayout: layout,
-      ...(request.number ? { source: { kind: "github-issue" as const, ref: `${slug}#${request.number}` } } : {}),
-    },
-    ctx.llm,
+  const drafted = await withProgress(ctx, "Drafting the contract", () =>
+    draftContract(
+      {
+        id,
+        repo: slug,
+        request: { title: request.title, body },
+        repoLayout: layout,
+        ...(request.number ? { source: { kind: "github-issue" as const, ref: `${slug}#${request.number}` } } : {}),
+      },
+      ctx.llm,
+    ),
   );
   add(drafted.usage);
   model = drafted.model;
@@ -131,8 +133,14 @@ async function readRequest(ctx: Ctx, opts: NewOptions): Promise<Request> {
     ).trim();
   }
   if (!title) throw new Error('No description given. Run vouch new again, or pass --title "..." or --issue <number>');
-  const body = await ctx.ask("Any detail: why, constraints, examples? One line, or press Enter to skip", "");
-  return { title, body };
+  // Details can run over several lines: keep reading until an empty line (at most 30 lines).
+  const lines: string[] = [];
+  let line = await ctx.ask("Any detail: why, constraints, examples? Press Enter on an empty line to finish (or to skip)", "");
+  while (line.trim() && lines.length < 30) {
+    lines.push(line);
+    line = await ctx.ask("  (more, or Enter to finish)", "");
+  }
+  return { title, body: lines.join("\n") };
 }
 
 export type FailOn = "attention" | "fail" | "never";
@@ -144,6 +152,10 @@ export interface VerifyOptions {
   json: boolean;
   out?: string;
   failOn: FailOn;
+  /** Draft tests for unproven or weak criteria (one extra model call, only when there are gaps). */
+  suggestTests?: boolean;
+  /** Also write the drafted tests as new files (implies suggestTests). Never overwrites. */
+  writeTests?: boolean;
 }
 
 /** `vouch verify`: check the branch's change against its contract. Returns the packet and the exit code. */
@@ -155,13 +167,30 @@ export async function verify(ctx: Ctx, opts: VerifyOptions): Promise<{ packet: P
   if (!diff.trim()) throw new Error(`No changes since ${base} (merge-base ${mergeBase.slice(0, 8)}) to verify`);
 
   const { tests } = findExistingTests(repo, mergeBase, contract, diff, opts.testContextKb);
-  ctx.log(`Verifying against ${path} (base ${base} @ ${mergeBase.slice(0, 8)}, ${tests.length} existing test file(s) as context)…`);
+  const impact = analyzeImpact(repo, mergeBase, diff);
+  ctx.log(`Verifying against ${path} (base ${base} @ ${mergeBase.slice(0, 8)})`);
+  ctx.log(`  context: ${tests.length} existing test file(s)${tests.length ? `: ${tests.slice(0, 10).map((t) => t.path).join(", ")}` : ""}`);
+  if (impact.signals.length || impact.symbols.some((s) => s.dependents)) {
+    ctx.log(`  impact: ${impact.signals.length} signal(s), changed code used in up to ${Math.max(0, ...impact.symbols.map((s) => s.dependents))} other file(s)`);
+  }
   const head = repo.head();
-  const { packet, usage } = await verifyChange(
-    { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests },
-    ctx.llm,
+  const { packet, usage } = await withProgress(ctx, "Verifying", () =>
+    verifyChange(
+      { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests, impact },
+      ctx.llm,
+    ),
   );
   ctx.log(costLine(usage, packet.verifier.model, resolveBackend(ctx.llm)));
+
+  if ((opts.suggestTests || opts.writeTests) && packet.criteria.some((c) => c.status !== "proven")) {
+    const s = await withProgress(ctx, "Drafting tests for the unproven criteria", () =>
+      suggestMissingTests({ contract, packet, diff, existingTests: tests }, ctx.llm),
+    );
+    ctx.log(costLine(s.usage, packet.verifier.model, resolveBackend(ctx.llm)));
+    if (s.tests.length) packet.suggestedTests = s.tests;
+    if (s.manualChecks.length) packet.manualChecks = s.manualChecks;
+    if (opts.writeTests) for (const line of writeSuggestedTests(repo, s.tests)) ctx.log(line);
+  }
 
   ctx.out(opts.json ? JSON.stringify(packet, null, 2) : renderPacketMarkdown(packet, contract));
   if (opts.out) {
@@ -235,4 +264,22 @@ export function check(ctx: Ctx, files: string[]): number {
     }
   }
   return bad;
+}
+
+/** Write drafted tests as new files inside the repo. Skips anything that exists or escapes the repo. */
+export function writeSuggestedTests(repo: LocalRepo, tests: { path: string; code: string }[]): string[] {
+  const lines: string[] = [];
+  for (const t of tests) {
+    const abs = resolve(repo.root, t.path);
+    if (!abs.startsWith(repo.root + "/")) {
+      lines.push(`  skipped ${t.path}: outside the repository`);
+    } else if (existsSync(abs)) {
+      lines.push(`  skipped ${t.path}: already exists`);
+    } else {
+      mkdirSync(dirname(abs), { recursive: true });
+      writeFileSync(abs, t.code.endsWith("\n") ? t.code : `${t.code}\n`);
+      lines.push(`  wrote ${t.path} (review it, run it, then commit it)`);
+    }
+  }
+  return lines;
 }

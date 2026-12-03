@@ -10,6 +10,7 @@ import {
   type ProofPacket,
 } from "@vouchdev/spec";
 import type { ExistingTest } from "./context.ts";
+import { renderImpactForPrompt, type Impact } from "./impact.ts";
 import { changedFilesFromDiff, isTestFile } from "./diff.ts";
 import { LlmError, structuredCall, type LlmOptions } from "./llm.ts";
 
@@ -45,9 +46,11 @@ Evidence standard:
 - Existing tests (from the base commit, before this change) are context, not part of the diff. They passed BEFORE the change, so they can never prove new behaviour the change introduces or a bug it fixes. They can prove a criterion only when it is about behaviour that must keep working (e.g. "existing X still does Y") and a listed test asserts exactly that. If a diff edits an existing test, judge the edited version from the diff. A criterion about new behaviour with only existing-test coverage is at most weak.
 - When unsure between two levels, choose the lower one. A false "proven" is the worst mistake you can make; a false "weak" only costs a reviewer a minute.
 
-Also assess risk independently of the contract's declared tier:
-- tier: high if the change touches money, auth, security, data migration/deletion, concurrency, or public API contracts; low for docs, tests, copy, isolated UI; else medium.
-- blastRadius: the modules, features, or callers that could break if this change is wrong (from what the diff shows).
+Also assess risk independently of the contract's declared tier. Changes are most often rolled back for side effects nobody wrote a criterion for, so judge what ELSE this could break, not only whether it does what was asked:
+- tier: high if the change touches money, auth, security, data migration/deletion, concurrency, or public API contracts; or if it CHANGES (rather than adds) behaviour that other code or users rely on: packaging and module format, defaults, removed or renamed exports, resolution/loading, widely referenced code. Low for docs, tests, copy, isolated UI, or purely additive code nothing else uses yet; else medium.
+- Use the computed Impact section when present: it lists which other files reference the changed code and concrete side-effect signals. Treat it as fact; do not invent dependents it doesn't show.
+- blastRadius: the modules, features, callers or users that could break if this change is wrong, most likely first.
+- reasons: the specific side effects you are worried about, in one line each.
 
 summary: two sentences a busy reviewer reads first — what the change does and the single most important thing to check.
 
@@ -59,6 +62,8 @@ export interface VerifyInput {
   subject: ProofPacket["subject"];
   /** Related tests that already existed before the change (see selectExistingTests). */
   existingTests?: ExistingTest[];
+  /** Computed blast radius (see analyzeImpact). */
+  impact?: Impact;
 }
 
 export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
@@ -68,6 +73,7 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
     `## Intent Contract\n\n${serializeContract(input.contract)}`,
     `## Changed files (${changedFiles.length}; ${testFiles.length} look like tests)\n${changedFiles.map((f) => `- ${f}${isTestFile(f) ? "  [test]" : ""}`).join("\n")}`,
     `## Diff\n\n\`\`\`diff\n${input.diff}\n\`\`\``,
+    ...(input.impact ? [renderImpactForPrompt(input.impact)] : []),
     ...(input.existingTests?.length
       ? [
           `## Existing tests at the base commit (${input.existingTests.length}; NOT part of this change, they passed before it)\n\n` +
@@ -97,7 +103,16 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
   // The stricter of the declared and assessed risk wins: a contract can't talk its way out of review.
   const order = { low: 0, medium: 1, high: 2 } as const;
   const tier = order[data.risk.tier] >= order[input.contract.risk] ? data.risk.tier : input.contract.risk;
-  const risk = { ...data.risk, tier };
+  const risk = {
+    ...data.risk,
+    tier,
+    ...(input.impact
+      ? {
+          dependents: input.impact.symbols.filter((s) => s.dependents > 0).map((s) => ({ name: s.name, file: s.file, count: s.dependents })),
+          signals: input.impact.signals,
+        }
+      : {}),
+  };
   const { verdict, reasons } = computeVerdict({ criteria, scope, risk });
 
   const packet: ProofPacket = {

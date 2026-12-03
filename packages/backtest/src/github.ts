@@ -35,8 +35,21 @@ function headers(accept = "application/vnd.github+json"): Record<string, string>
   return h;
 }
 
+/** fetch with retries for network blips ("fetch failed") and 5xx; other errors surface at once. */
+async function fetchRetry(url: string, init: RequestInit, attempts = 3): Promise<Response> {
+  for (let i = 1; ; i++) {
+    try {
+      const res = await fetch(url, init);
+      if (res.status < 500 || i >= attempts) return res;
+    } catch (e) {
+      if (i >= attempts) throw e;
+    }
+    await new Promise((r) => setTimeout(r, 1000 * 2 ** i));
+  }
+}
+
 async function get<T>(path: string): Promise<T> {
-  const res = await fetch(`${API}${path}`, { headers: headers() });
+  const res = await fetchRetry(`${API}${path}`, { headers: headers() });
   if (!res.ok) {
     const remaining = res.headers.get("x-ratelimit-remaining");
     const hint =
@@ -80,7 +93,7 @@ export async function getRepoLayout(repo: string): Promise<string[]> {
 
 /** PR diff via github.com (not the REST API, so it doesn't spend API quota). */
 export async function getPrDiff(repo: string, n: number): Promise<string> {
-  const res = await fetch(`https://github.com/${repo}/pull/${n}.diff`, { headers: { "User-Agent": "vouch-backtest" } });
+  const res = await fetchRetry(`https://github.com/${repo}/pull/${n}.diff`, { headers: { "User-Agent": "vouch-backtest" } });
   if (!res.ok) throw new GitHubError(`Diff ${res.status} for ${repo}#${n}`, res.status);
   return res.text();
 }

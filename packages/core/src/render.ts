@@ -15,6 +15,17 @@ export function renderPacketMarkdown(packet: ProofPacket, contract: IntentContra
     // Risk leads: in backtests, rollbacks came from side effects more often than from unmet criteria.
     `**Risk: ${packet.risk.tier}**${packet.risk.reasons.length ? ` — ${packet.risk.reasons.map((r) => r.trim().replace(/[.;]+$/, "")).join("; ")}` : ""}`,
     ...(packet.risk.blastRadius.length ? ["", "**Could break:**", ...packet.risk.blastRadius.map((b) => `- ${b}`)] : []),
+    ...(packet.risk.signals?.length ? ["", "**Side-effect signals** (computed):", ...packet.risk.signals.map((s) => `- ${s}`)] : []),
+    ...(packet.risk.dependents?.length
+      ? [
+          "",
+          "**Used elsewhere** (computed): " +
+            packet.risk.dependents
+              .slice(0, 5)
+              .map((d) => `\`${d.name}\` in ${d.count} file${d.count === 1 ? "" : "s"}`)
+              .join(" · "),
+        ]
+      : []),
     "",
     ...(packet.verdictReasons.length ? ["**Why this verdict:** " + packet.verdictReasons.join("; "), ""] : []),
     "| | Criterion | Evidence |",
@@ -31,6 +42,25 @@ export function renderPacketMarkdown(packet: ProofPacket, contract: IntentContra
       : `**Scope:** ${packet.scope.filesChanged} files changed · no scope declared`,
     ...[...packet.scope.denied.map((f) => `- ⛔ \`${f}\``), ...packet.scope.outOfScope.map((f) => `- \`${f}\``)],
     "",
+    ...(packet.suggestedTests?.length
+      ? [
+          `**Missing tests:** ${packet.suggestedTests.length} drafted for unproven criteria. They are not evidence until they run and pass.`,
+          "",
+          ...packet.suggestedTests.flatMap((t) => [
+            `<details><summary>${t.criterionIds.join(", ")} · <code>${t.path}</code> — ${t.note.replace(/</g, "&lt;")}</summary>`,
+            "",
+            "```" + (t.path.split(".").pop() ?? ""),
+            t.code.trimEnd(),
+            "```",
+            "",
+            "</details>",
+            "",
+          ]),
+        ]
+      : []),
+    ...(packet.manualChecks?.length
+      ? ["**Manual checks:**", ...packet.manualChecks.map((m) => `- **${m.criterionId}:** ${m.steps.replace(/\n/g, " ")}`), ""]
+      : []),
     "<details><summary>Verifier reasoning</summary>",
     "",
     ...packet.criteria.map((c) => `- **${c.id}** (${c.status}): ${c.reasoning}`),

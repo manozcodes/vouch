@@ -8,3 +8,5 @@ export * from "./context.ts";
 export * from "./git.ts";
 export * from "./interview.ts";
 export * from "./claude-code.ts";
+export * from "./impact.ts";
+export * from "./suggest.ts";
