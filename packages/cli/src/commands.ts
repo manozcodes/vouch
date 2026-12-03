@@ -1,11 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   draftContract,
   analyzeImpact,
   findExistingTests,
   interviewQuestions,
-  loadEcosystems,
+  parseJUnit,
+  summarizeTestRuns,
+  type TestRunSummary,
   lineDiff,
   refineContractText,
   renderPacketMarkdown,
@@ -16,6 +18,7 @@ import {
 } from "@vouchdev/core";
 import {
   ContractParseError,
+  isSafeContractId,
   parseContract,
   serializeContract,
   unmatchedScopeGlobs,
@@ -24,6 +27,7 @@ import {
 } from "@vouchdev/spec";
 import { costLine, withProgress, type Ctx } from "./context.ts";
 import { cacheDraft, cachePacket, readGuidance, recordWrittenTests } from "./learn.ts";
+import { trustedConfig } from "./trusted.ts";
 import { fetchIssue, slugify, type Request } from "./issue.ts";
 import { INTENTS_DIR, LocalRepo, VOUCH_DIR } from "./repo.ts";
 
@@ -53,6 +57,11 @@ name: Vouch
 
 on:
   pull_request:
+
+# One run per PR: a new push cancels the run for the previous commit (saves API credits).
+concurrency:
+  group: vouch-\${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -123,6 +132,10 @@ export interface NewOptions {
 
 /** `vouch new`: request → (interview) → drafted Intent Contract file. Returns the written path, if any. */
 export async function newIntent(ctx: Ctx, opts: NewOptions): Promise<{ contract: IntentContract; path?: string }> {
+  // The id becomes a file name: reject traversal before any model call or write.
+  if (opts.id !== undefined && !isSafeContractId(opts.id)) {
+    throw new Error(`"${opts.id}" isn't a valid contract id: use letters, digits, '.', '_' or '-' (no '/' or '..')`);
+  }
   const repo = new LocalRepo(ctx.cwd);
   const request = await readRequest(ctx, opts);
   const slug = repo.slug();
@@ -224,17 +237,53 @@ export interface VerifyOptions {
   suggestTests?: boolean;
   /** Also write the drafted tests as new files (implies suggestTests). Never overwrites. */
   writeTests?: boolean;
+  /** A contract that is new in the change raises the verdict to attention (the Action's default). */
+  newContractNeedsReview?: boolean;
+  /** JUnit XML file(s) or folder(s) from the CI run of this change. */
+  testResults?: string[];
+  /** Refuse diffs larger than this (KB) before any model call. Default 300. */
+  maxDiffKb?: number;
+}
+
+/** Read JUnit XML from files or folders (searched recursively for *.xml). */
+export function loadTestResults(cwd: string, paths: string[]): TestRunSummary {
+  const files: string[] = [];
+  const walk = (p: string) => {
+    if (statSync(p).isDirectory()) for (const f of readdirSync(p)) walk(join(p, f));
+    else if (p.endsWith(".xml")) files.push(p);
+  };
+  for (const p of paths) {
+    const abs = resolve(cwd, p);
+    if (!existsSync(abs)) throw new Error(`Test results not found: ${p}`);
+    walk(abs);
+  }
+  if (!files.length) throw new Error(`No JUnit XML (*.xml) found in ${paths.join(", ")}`);
+  return summarizeTestRuns(files.flatMap((f) => parseJUnit(readFileSync(f, "utf8"))));
 }
 
 /** `vouch verify`: check the branch's change against its contract. Returns the packet and the exit code. */
 export async function verify(ctx: Ctx, opts: VerifyOptions): Promise<{ packet: ProofPacket; exitCode: number }> {
   const repo = new LocalRepo(ctx.cwd);
-  const { contract, path } = pickContract(repo, opts.contract);
   const base = opts.base ?? repo.defaultBase();
+  // The working copy says *which* contract; the target branch says *what it says*. A change
+  // can't loosen its own contract, conventions or ecosystem packs (they're read from `base`).
+  const trusted = trustedConfig(repo, base);
+  const { path } = pickContract(repo, opts.contract);
+  const { contract, check } = trusted.contract(path);
   const { mergeBase, diff } = repo.changeSince(base);
   if (!diff.trim()) throw new Error(`No changes since ${base} (merge-base ${mergeBase.slice(0, 8)}) to verify`);
+  // Cost and context guard: a huge diff is expensive and too big to judge well. Checked before any model call.
+  const diffKb = Buffer.byteLength(diff) / 1024;
+  const maxKb = opts.maxDiffKb ?? 300;
+  if (diffKb > maxKb) {
+    throw new Error(`The change is ${Math.round(diffKb)} KB of diff, over the ${maxKb} KB limit. Split it into smaller changes, or raise the limit with --max-diff-kb (each KB costs about 0.3k input tokens).`);
+  }
+  if (check.status === "changed") ctx.log(`  note: this change edits ${path}; judging against ${base}'s version (${check.edits.join("; ")})`);
+  if (check.status === "new") ctx.log(`  note: ${path} is new in this change (not on ${base}), so nobody has reviewed it yet`);
 
-  const eco = loadEcosystems(repo.root);
+  const eco = trusted.ecosystems();
+  const testRun = opts.testResults?.length ? loadTestResults(ctx.cwd, opts.testResults) : undefined;
+  if (testRun) ctx.log(`  test results: ${testRun.passed} passed, ${testRun.failed} failed, ${testRun.skipped} skipped`);
   const { tests } = findExistingTests(repo, mergeBase, contract, diff, opts.testContextKb, eco);
   // The target may have moved on since this branch started; check additions against its tip too.
   const targetTip = repo.resolve(base);
@@ -247,7 +296,7 @@ export async function verify(ctx: Ctx, opts: VerifyOptions): Promise<{ packet: P
   const head = repo.head();
   const { packet, usage } = await withProgress(ctx, "Verifying", () =>
     verifyChange(
-      { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests, impact, guidance: readGuidance(repo, "verification") },
+      { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests, impact, guidance: readGuidance(repo, "verification", trusted), contractCheck: check, newContractNeedsReview: opts.newContractNeedsReview ?? false, ...(testRun ? { testRun } : {}) },
       ctx.llm,
     ),
   );
@@ -255,7 +304,7 @@ export async function verify(ctx: Ctx, opts: VerifyOptions): Promise<{ packet: P
 
   if ((opts.suggestTests || opts.writeTests) && packet.criteria.some((c) => c.status !== "proven")) {
     const s = await withProgress(ctx, "Drafting tests for the unproven criteria", () =>
-      suggestMissingTests({ contract, packet, diff, existingTests: tests, guidance: readGuidance(repo, "tests") }, ctx.llm),
+      suggestMissingTests({ contract, packet, diff, existingTests: tests, guidance: readGuidance(repo, "tests", trusted) }, ctx.llm),
     );
     ctx.log(costLine(s.usage, packet.verifier.model, resolveBackend(ctx.llm)));
     if (s.tests.length) packet.suggestedTests = s.tests;
@@ -286,8 +335,14 @@ export function pickContract(repo: LocalRepo, ref?: string): { contract: IntentC
   let path: string | undefined;
   if (ref) {
     const candidates = [ref, join(INTENTS_DIR, ref), join(INTENTS_DIR, `${ref}.md`)];
-    path = candidates.find((c) => existsSync(isAbsolute(c) ? c : repo.path(c)));
-    if (!path) throw new Error(`No contract "${ref}" (looked in ${INTENTS_DIR}/)`);
+    // Only files inside this repository (an agent passing ../../etc/… gets nothing).
+    const inside = (c: string) => {
+      const abs = resolve(repo.root, c);
+      return abs.startsWith(repo.root + "/") && existsSync(abs);
+    };
+    const found = candidates.find(inside);
+    if (!found) throw new Error(`No contract "${ref}" (looked in ${INTENTS_DIR}/)`);
+    path = relative(repo.root, resolve(repo.root, found));
   } else if (all.length === 1) {
     path = all[0];
   } else if (all.length === 0) {

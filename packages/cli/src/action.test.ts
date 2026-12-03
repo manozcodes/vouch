@@ -15,7 +15,7 @@ const write = (root: string, p: string, t: string) => {
 };
 
 /** Fake GitHub REST API: records calls, serves `existing` comments. */
-function fakeGitHub(existing: { id: number; body: string }[] = []) {
+function fakeGitHub(existing: { id: number; body: string; user?: { login: string } }[] = []) {
   const calls: { method: string; url: string; body?: string }[] = [];
   const impl = (async (url: string, init?: RequestInit) => {
     calls.push({ method: init?.method ?? "GET", url, ...(init?.body ? { body: String(init.body) } : {}) });
@@ -55,20 +55,29 @@ describe("readActionEnv", () => {
       INPUT_CONTRACT: "",
     });
     expect(env).toMatchObject({ workspace: "/w", repository: "acme/shop", pr: 42, baseRef: "main", token: "tok" });
-    expect(env.inputs).toEqual({ failOn: "attention", suggestTests: true, requireContract: false, comment: true });
+    expect(env.inputs).toEqual({ failOn: "attention", suggestTests: true, requireContract: false, newContractNeedsReview: true, comment: true, commentAuthor: "github-actions[bot]" });
+    expect(readActionEnv({ "INPUT_NEW-CONTRACT": "allow" }).inputs.newContractNeedsReview).toBe(false);
     expect(() => readActionEnv({ "INPUT_FAIL-ON": "sometimes" })).toThrow(/fail-on must be/);
   });
 });
 
 describe("PR comment", () => {
   it("updates the existing Vouch comment instead of adding another", async () => {
-    const gh = fakeGitHub([{ id: 7, body: "lgtm" }, { id: 9, body: `${COMMENT_MARKER}\nold packet` }]);
+    const gh = fakeGitHub([{ id: 7, body: "lgtm" }, { id: 9, body: `${COMMENT_MARKER}\nold packet`, user: { login: "github-actions[bot]" } }]);
     expect(await upsertComment({ apiUrl: "https://api", repository: "acme/shop", token: "t" }, 42, "new", gh.impl)).toBe("updated");
     expect(gh.calls.at(-1)).toMatchObject({ method: "PATCH", url: "https://api/repos/acme/shop/issues/comments/9" });
 
     const fresh = fakeGitHub([{ id: 7, body: "lgtm" }]);
     expect(await upsertComment({ apiUrl: "https://api", repository: "acme/shop", token: "t" }, 42, "new", fresh.impl)).toBe("created");
     expect(fresh.calls.at(-1)).toMatchObject({ method: "POST", url: "https://api/repos/acme/shop/issues/42/comments" });
+  });
+
+  it("ignores look-alike comments from anyone but its own bot (loophole 6)", async () => {
+    const spoof = fakeGitHub([{ id: 5, body: `${COMMENT_MARKER}\n## ✅ Vouched (fake)`, user: { login: "attacker" } }]);
+    expect(await upsertComment({ apiUrl: "https://api", repository: "acme/shop", token: "t" }, 42, "real", spoof.impl)).toBe("created");
+    expect(spoof.calls.some((c) => c.method === "PATCH")).toBe(false);
+    const custom = fakeGitHub([{ id: 6, body: `${COMMENT_MARKER}\nold`, user: { login: "vouch-bot" } }]);
+    expect(await upsertComment({ apiUrl: "https://api", repository: "acme/shop", token: "t" }, 42, "new", custom.impl, "vouch-bot")).toBe("updated");
   });
 
   it("marks and truncates long bodies under GitHub's limit", () => {
@@ -90,7 +99,7 @@ describe("runAction", () => {
     token: "t",
     apiUrl: "https://api",
     stepSummary: summary,
-    inputs: { failOn: "fail", suggestTests: false, requireContract: false, comment: true, ...over },
+    inputs: { failOn: "fail", suggestTests: false, requireContract: false, newContractNeedsReview: false, comment: true, commentAuthor: "github-actions[bot]", ...over },
   });
   const ctxFor =
     (client: Anthropic) =>
@@ -118,6 +127,16 @@ describe("runAction", () => {
     expect(readFileSync(summary, "utf8")).toContain("no Intent Contract for this PR");
     expect(gh.calls.at(-1)?.body).toContain(COMMENT_MARKER);
     expect(await runAction(env({ requireContract: true }), ctxFor(fakeModel()), fakeGitHub().impl)).toBe(2);
+  });
+
+  it("fails, rather than passing, when the contract is ambiguous or missing (loophole 5)", async () => {
+    const c = (id: string) => `---\nvouch: "0.1"\nid: ${id}\ntitle: T\nintent: I\nrisk: low\nscope:\n  allow: [src/**]\n  deny: []\nlimits: {}\ncriteria:\n  - id: AC1\n    text: x\n---\n`;
+    write(root, ".vouch/intents/1-a.md", c("1-a"));
+    write(root, ".vouch/intents/2-b.md", c("2-b"));
+    const gh = fakeGitHub();
+    expect(await runAction(env(), ctxFor(fakeModel()), gh.impl)).toBe(2);
+    expect(readFileSync(summary, "utf8")).toContain("Name the contract with the action's `contract` input");
+    expect(await runAction(env({ contract: "9-missing" }), ctxFor(fakeModel()), fakeGitHub().impl)).toBe(2);
   });
 
   it("verifies against origin/<base>, posts the packet, and gates on the verdict", async () => {

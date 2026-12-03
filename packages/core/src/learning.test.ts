@@ -1,6 +1,6 @@
 import { parseContract } from "@vouchdev/spec";
 import { describe, expect, it } from "vitest";
-import { contractEdits, detectProfile, findingById, parseLearned, renderLearned, repoGuidance, testNamingStyle } from "./index.ts";
+import { contractEdits, detectProfile, findingById, parseLearned, renderLearned, repoGuidance, signalProvenance, testNamingStyle, type Signal } from "./index.ts";
 
 const contract = (risk: string, criteria: string[], allow: string[]) =>
   parseContract(
@@ -82,5 +82,18 @@ describe("findingById", () => {
     expect(findingById(packet, "T1")).toEqual({ kind: "test", text: "t/a.test.ts" });
     expect(findingById(packet, "R3")).toBeUndefined();
     expect(findingById(packet, "X1")).toBeUndefined();
+  });
+});
+
+describe("signal provenance (loophole 12)", () => {
+  const sig = (by: string, i: number): Signal => ({ key: `k${i}`, type: "feedback", at: "", contract: "c", finding: "R1", kind: "risk", text: "t", verdict: "dismiss", by });
+  it("shows whose evidence a proposal rests on, and warns when one person dominates", () => {
+    const stuffed = [...Array.from({ length: 6 }, (_, i) => sig("mallory", i)), sig("alice", 9)];
+    expect(signalProvenance(stuffed)).toEqual({
+      counts: [["mallory", 6], ["alice", 1]],
+      warning: "6 of 7 new signals come from mallory; make sure they reflect the team, not one person (or one edited file)",
+    });
+    expect(signalProvenance([sig("a", 1), sig("b", 2), sig("c", 3), sig("a", 4), sig("b", 5)]).warning).toBeUndefined();
+    expect(signalProvenance([sig("a", 1)]).warning).toBeUndefined(); // too few to judge
   });
 });

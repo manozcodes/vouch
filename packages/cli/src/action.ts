@@ -25,10 +25,17 @@ export interface ActionEnv {
     failOn: FailOn;
     suggestTests: boolean;
     requireContract: boolean;
+    /** A contract that is new in the PR (not on the base branch) needs review: verdict at least attention. */
+    newContractNeedsReview: boolean;
     model?: string;
     effort?: Effort;
     backend?: Backend;
     comment: boolean;
+    /** Login whose comments the Action may update: its own (github-actions[bot] for the default token). */
+    commentAuthor: string;
+    /** JUnit XML files or folders from an earlier test step. */
+    testResults?: string[];
+    maxDiffKb?: number;
   };
 }
 
@@ -61,10 +68,14 @@ export function readActionEnv(env: NodeJS.ProcessEnv = process.env): ActionEnv {
       failOn,
       suggestTests: input("suggest-tests") === "true",
       requireContract: input("require-contract") === "true",
+      newContractNeedsReview: input("new-contract") !== "allow",
       ...(input("model") ? { model: input("model") } : {}),
       ...(input("effort") ? { effort: input("effort") as Effort } : {}),
       ...(input("backend") ? { backend: input("backend") as Backend } : {}),
       comment: input("comment") !== "false",
+      commentAuthor: input("comment-author") ?? "github-actions[bot]",
+      ...(input("max-diff-kb") ? { maxDiffKb: Number(input("max-diff-kb")) } : {}),
+      ...(input("test-results") ? { testResults: input("test-results")!.split(/[\n,]/).map((p) => p.trim()).filter(Boolean) } : {}),
     },
   };
 }
@@ -80,6 +91,8 @@ export async function upsertComment(
   pr: number,
   body: string,
   fetchImpl: typeof fetch = fetch,
+  /** Only a comment by this login counts as Vouch's own; look-alikes from others are ignored. */
+  author = "github-actions[bot]",
 ): Promise<"created" | "updated"> {
   const headers = {
     Accept: "application/vnd.github+json",
@@ -92,8 +105,8 @@ export async function upsertComment(
   for (let page = 1; page <= 10 && existing === undefined; page++) {
     const res = await fetchImpl(`${base}/issues/${pr}/comments?per_page=100&page=${page}`, { headers });
     if (!res.ok) throw new Error(`Listing PR comments failed: ${res.status}`);
-    const comments = (await res.json()) as { id: number; body?: string }[];
-    existing = comments.find((c) => c.body?.includes(COMMENT_MARKER))?.id;
+    const comments = (await res.json()) as { id: number; body?: string; user?: { login?: string } }[];
+    existing = comments.find((c) => c.user?.login === author && c.body?.includes(COMMENT_MARKER))?.id;
     if (comments.length < 100) break;
   }
   const res = await fetchImpl(existing ? `${base}/issues/comments/${existing}` : `${base}/issues/${pr}/comments`, {
@@ -131,19 +144,28 @@ export async function runAction(env: ActionEnv, makeCtx: (llm: Ctx["llm"]) => Ct
       json: false,
       failOn: env.inputs.failOn,
       suggestTests: env.inputs.suggestTests,
+      newContractNeedsReview: env.inputs.newContractNeedsReview,
+      ...(env.inputs.testResults ? { testResults: env.inputs.testResults } : {}),
+      ...(env.inputs.maxDiffKb ? { maxDiffKb: env.inputs.maxDiffKb } : {}),
     });
     markdown = out.join("\n");
     code = exitCode;
   } catch (e) {
     const msg = (e as Error).message;
-    const noContract = /No contracts in|No contract "|Several contracts/.test(msg);
+    // Only a repository with no contracts at all passes quietly (so adopting Vouch doesn't block
+    // unrelated PRs). An ambiguous or missing *named* contract fails: otherwise renaming the branch
+    // or adding a second contract would skip the gate.
+    const noContract = /No contracts in/.test(msg);
     if (noContract && !env.inputs.requireContract) {
       log(`::notice title=Vouch::${msg.split("\n")[0]}`);
       markdown = `### Vouch: no Intent Contract for this PR\n\n${msg}\n\nAdd one with \`vouch new\` (it goes in \`.vouch/intents/\`), or name it with the action's \`contract\` input.`;
       code = 0;
     } else {
       log(`::error title=Vouch::${msg.split("\n")[0]}`);
-      markdown = `### Vouch could not verify this PR\n\n\`\`\`\n${msg}\n\`\`\``;
+      const hint = /Several contracts|No contract "/.test(msg)
+        ? "\n\nName the contract with the action's `contract` input, or put its id (or issue number) in the branch name."
+        : "";
+      markdown = `### Vouch could not verify this PR\n\n\`\`\`\n${msg}\n\`\`\`${hint}`;
       code = 2;
     }
   }
@@ -151,7 +173,7 @@ export async function runAction(env: ActionEnv, makeCtx: (llm: Ctx["llm"]) => Ct
   if (env.stepSummary) appendFileSync(env.stepSummary, `${markdown}\n`);
   if (env.inputs.comment && env.pr && env.token) {
     try {
-      log(`Proof Packet comment ${await upsertComment(env, env.pr, commentBody(markdown), fetchImpl)} on #${env.pr}`);
+      log(`Proof Packet comment ${await upsertComment(env, env.pr, commentBody(markdown), fetchImpl, env.inputs.commentAuthor)} on #${env.pr}`);
     } catch (e) {
       // Fork PRs get a read-only token: keep the check result, say why the comment is missing.
       log(`::warning title=Vouch::${(e as Error).message}`);

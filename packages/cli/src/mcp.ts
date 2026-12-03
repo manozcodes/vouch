@@ -3,13 +3,14 @@ import { relative } from "node:path";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
-import { analyzeImpact, changedFilesFromDiff, loadEcosystems, type LlmOptions } from "@vouchdev/core";
+import { analyzeImpact, changedFilesFromDiff, type LlmOptions } from "@vouchdev/core";
 import { checkScope, parseContract, type ProofPacket } from "@vouchdev/spec";
 import { newIntent, pickContract, verify } from "./commands.ts";
 import type { Ctx } from "./context.ts";
 import { diagnose, realProbe } from "./doctor.ts";
 import { LEARNED, PROFILE, readGuidance } from "./learn.ts";
 import { LocalRepo, VOUCH_DIR } from "./repo.ts";
+import { trustedConfig } from "./trusted.ts";
 
 /**
  * Vouch as an MCP server, so coding agents work *against* a human's Intent Contract:
@@ -99,11 +100,19 @@ export function createVouchServer(opts: VouchServerOptions): McpServer {
     async ({ contract, repo }) => {
       try {
         const r = new LocalRepo(where(repo));
-        const { contract: c, path } = pickContract(r, contract);
+        const trusted = trustedConfig(r);
+        const { path } = pickContract(r, contract);
+        // The human's version from the base branch, not edits made in this branch.
+        const { contract: c, check } = trusted.contract(path);
         // Stack plus the conventions for writing tests (and those for "all" steps).
-        const guidance = readGuidance(r, "tests");
+        const guidance = readGuidance(r, "tests", trusted);
         const body = [
           `# ${c.title}  (${path})`,
+          check.status === "changed"
+            ? `Note: this branch edits the contract. You are working to ${trusted.ref}'s version below; edits made here don't count and will be flagged for review (${check.edits.join("; ")}).`
+            : check.status === "new"
+              ? `Note: this contract is new in this branch and hasn't been reviewed yet; confirm it with the human.`
+              : "",
           `Intent: ${c.intent}`,
           `Risk: ${c.risk}`,
           `Acceptance criteria (each needs a test in your change that would fail if it were violated):\n${c.criteria.map((x) => `- ${x.id}: ${x.text}`).join("\n")}`,
@@ -114,7 +123,7 @@ export function createVouchServer(opts: VouchServerOptions): McpServer {
         ]
           .filter(Boolean)
           .join("\n\n");
-        return { ...text(body), structuredContent: { path, contract: c } };
+        return { ...text(body), structuredContent: { path, contract: c, contractCheck: check } };
       } catch (e) {
         return fail(e);
       }
@@ -135,12 +144,14 @@ export function createVouchServer(opts: VouchServerOptions): McpServer {
     async ({ contract, base, repo }) => {
       try {
         const r = new LocalRepo(where(repo));
-        const { contract: c, path } = pickContract(r, contract);
         const b = base ?? r.defaultBase();
+        const trusted = trustedConfig(r, b);
+        const { path } = pickContract(r, contract);
+        const { contract: c, check } = trusted.contract(path);
         const { mergeBase, diff } = r.changeSince(b);
         const files = changedFilesFromDiff(diff);
         const scope = checkScope(c, files);
-        const impact = analyzeImpact(r, mergeBase, diff, 12, r.resolve(b), loadEcosystems(r.root));
+        const impact = analyzeImpact(r, mergeBase, diff, 12, r.resolve(b), trusted.ecosystems());
         const problems = [
           ...scope.denied.map((f) => `DENIED path changed: ${f} (revert this)`),
           ...scope.outOfScope.map((f) => `outside scope: ${f}`),
@@ -148,10 +159,11 @@ export function createVouchServer(opts: VouchServerOptions): McpServer {
         ];
         const lines = [
           `Contract ${c.id} (${path}) · base ${b} @ ${mergeBase.slice(0, 8)} · ${files.length} file(s) changed`,
+          check.status === "changed" ? `Contract edited in this branch; checked against ${b}'s version. The edit will be flagged for review: ${check.edits.join("; ")}` : "",
           problems.length ? `Scope problems:\n${problems.map((p) => `- ${p}`).join("\n")}` : "Scope: OK (tests, fixtures and docs outside scope don't count).",
           impact.signals.length ? `Side-effect signals:\n${impact.signals.map((s) => `- ${s}`).join("\n")}` : "No side-effect signals.",
         ];
-        return { ...text(lines.join("\n\n")), structuredContent: { contract: c.id, files, scope, signals: impact.signals } };
+        return { ...text(lines.filter(Boolean).join("\n\n")), structuredContent: { contract: c.id, contractCheck: check, files, scope, signals: impact.signals } };
       } catch (e) {
         return fail(e);
       }
@@ -170,11 +182,12 @@ export function createVouchServer(opts: VouchServerOptions): McpServer {
         contract: ContractArg,
         base: z.string().optional().describe("Branch to compare with (default: origin's default branch, else main)"),
         suggestTests: z.boolean().optional().describe("Also draft tests for unproven criteria (one more model call)"),
+        testResults: z.array(z.string()).optional().describe("JUnit XML files or folders from running the tests (repo-relative); failures and skipped tests then count against the change"),
         repo: RepoArg,
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async ({ contract, base, suggestTests, repo }) => {
+    async ({ contract, base, suggestTests, testResults, repo }) => {
       const { ctx, captured } = captureCtx(where(repo), opts.llm);
       try {
         const { packet } = await verify(ctx, {
@@ -184,6 +197,7 @@ export function createVouchServer(opts: VouchServerOptions): McpServer {
           json: false,
           failOn: "never",
           suggestTests: suggestTests ?? false,
+          ...(testResults?.length ? { testResults } : {}),
         });
         const markdown = captured.out.join("\n");
         const notes = captured.log.filter((l) => l.trim()).join("\n");

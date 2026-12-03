@@ -6,6 +6,8 @@ import {
   ContractParseError,
   parseContract,
   serializeContract,
+  isSafeContractId,
+  isSupportFile,
   unmatchedScopeGlobs,
   type IntentContract,
   type ScopeResult,
@@ -136,5 +138,38 @@ describe("unmatchedScopeGlobs", () => {
       { list: "deny", glob: "infra/**" },
     ]);
     expect(unmatchedScopeGlobs({ scope: { allow: [".github/**"], deny: [] } }, files)).toEqual([]);
+  });
+});
+
+describe("contract ids", () => {
+  it("must be one safe path segment", () => {
+    for (const id of ["142-refund-flow", "refine", "v1.2_fix", "A1"]) expect(isSafeContractId(id), id).toBe(true);
+    for (const id of ["../x", "a/b", "..", "-x", ".hidden", "a..b", "", "x".repeat(101)]) expect(isSafeContractId(id), id).toBe(false);
+    expect(() => parseContract(example.replace(/^id: .*$/m, "id: ../../etc/passwd"))).toThrow(ContractParseError);
+  });
+});
+
+describe("test and support paths (loophole 9)", () => {
+  it("don't exempt shipped code just because of a folder name", () => {
+    for (const p of ["packages/spec/src/contract.ts", "src/payments/integration/stripe.ts", "src/payments/examples/charge.ts", "lib/docs/render.ts", "pkg/tests/src/helper.ts"]) {
+      expect(isSupportFile(p), p).toBe(false);
+    }
+  });
+  it("still recognise real tests, fixtures and top-level docs", () => {
+    for (const p of [
+      "test/e2e/refund.test.ts",
+      "tests/integration/test_api.py",
+      "tests/helpers.py",
+      "spec/models/order_spec.rb",
+      "src/test/java/OrderTest.java",
+      "packages/core/src/__tests__/x.ts",
+      "src/fixtures/order.json",
+      "docs/guide/refunds.md",
+      "examples/basic/app.ts",
+      "packages/x/README.md",
+      "Acme.Tests/OrderTests.cs",
+    ]) {
+      expect(isSupportFile(p), p).toBe(true);
+    }
   });
 });
