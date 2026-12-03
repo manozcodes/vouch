@@ -1,7 +1,8 @@
 import { parseArgs } from "node:util";
 import { collect } from "./collect.ts";
 import { previewContext, reverdict, run } from "./run.ts";
-import { score } from "./score.ts";
+import { causes } from "./causes.ts";
+import { score, scorePool } from "./score.ts";
 
 const USAGE = `Usage:
   pnpm backtest collect <owner/repo> [--n 15] [--held-per-reverted 1] [--match-days 60] [--max-diff-kb 120] [--min-age-days 30] [--require-issue] [--merged-after 2026-07-01]
@@ -9,6 +10,8 @@ const USAGE = `Usage:
   pnpm backtest context <owner/repo> [--prs 12,34] [--test-context-kb 24]   (preview the existing tests the verifier would see; no credits)
   pnpm backtest reverdict <owner/repo>   (re-apply scope + verdict rules offline; no API calls)
   pnpm backtest score   <owner/repo>
+  pnpm backtest pool    <owner/repo> <owner/repo> ...   (score several repos as one sample)
+  pnpm backtest causes  <owner/repo> ...   [--backend api|claude-code] [--concurrency 3]   (did packets name the real cause of each revert?)
 
 Env: GITHUB_TOKEN or a \`gh auth login\` session (recommended), ANTHROPIC_API_KEY (or an \`ant auth login\` profile), VOUCH_MODEL, VOUCH_BACKEND (api or claude-code).
 Data is written to backtest-data/<owner>__<repo>/.`;
@@ -83,6 +86,20 @@ try {
   } else if (cmd === "reverdict") {
     const changes = reverdict(repo, log);
     log(`\n${changes.length} packet(s) re-checked, ${changes.filter((c) => c.from !== c.to).length} verdict(s) changed. No API calls made.`);
+  } else if (cmd === "causes") {
+    const s = await causes(positionals.slice(1), {
+      ...(values.model ? { model: values.model } : {}),
+      ...(values.effort ? { effort: values.effort as never } : {}),
+      ...(values.backend ? { backend: values.backend as never } : {}),
+      concurrency: Number(values.concurrency),
+      log,
+    });
+    log(`\n${s.stated} of ${s.judged} reverts state a cause · own packet hit ${s.own.rate === null ? "—" : Math.round(s.own.rate * 100) + "%"} vs control ${s.control.rate === null ? "—" : Math.round(s.control.rate * 100) + "%"} · AUC ${s.auc?.toFixed(2) ?? "n/a"}`);
+    log("report: backtest-data/causes-report.md");
+  } else if (cmd === "pool") {
+    const s = scorePool(positionals.slice(1));
+    log(`${s.reverted.n} reverted / ${s.held.n} held · AUC ${s.auc?.toFixed(2) ?? "n/a"} · evidence gap ${s.aucParts.evidenceGap?.toFixed(2) ?? "n/a"} · risk tier ${s.aucParts.riskTier?.toFixed(2) ?? "n/a"}`);
+    log("report: backtest-data/pooled-report.md");
   } else if (cmd === "score") {
     const s = score(repo);
     log(`reverted flagged: ${s.reverted.flagged}/${s.reverted.n} · held flagged: ${s.held.flagged}/${s.held.n} · lift: ${s.lift?.toFixed(2) ?? "n/a"}`);

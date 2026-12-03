@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { analyzeImpact, changedLiterals, changedSymbols, GitReader, impactSignals, renderImpactForPrompt } from "./index.ts";
+import { analyzeImpact, changedLiterals, changedSymbols, duplicateAdditions, GitReader, impactSignals, renderImpactForPrompt } from "./index.ts";
 
 const fileDiff = (path: string, body: string, header = "") =>
   `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,3 +1,3 @@${header ? ` ${header}` : ""}\n${body}\n`;
@@ -46,6 +46,39 @@ describe("impactSignals", () => {
     expect(changedLiterals(["retries = 3;", "mode: 'skip',"], ["retries = 3;", "mode: 'run',", "fresh = true;"])).toEqual([
       { name: "mode", from: "'skip'", to: "'run'" },
     ]);
+  });
+});
+
+describe("duplicateAdditions", () => {
+  it("flags what the target branch landed meanwhile, and nothing when it hasn't", () => {
+    const root = mkdtempSync(join(tmpdir(), "vouch-dup-"));
+    const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@e.x", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@e.x" };
+    const run = (...args: string[]) => execFileSync("git", args, { cwd: root, env, encoding: "utf8" }).trim();
+    mkdirSync(join(root, "src"));
+    writeFileSync(join(root, "src/a.test.ts"), "import { mock } from './mock';\n\nsuite('a', () => {});\n");
+    run("init", "-q", "-b", "main");
+    run("add", ".");
+    run("commit", "-q", "-m", "base");
+    const base = run("rev-parse", "HEAD");
+    // Another PR lands the same import on main after this branch started.
+    writeFileSync(join(root, "src/a.test.ts"), "import { mock } from './mock';\nimport { IAccount } from './account';\n\nsuite('a', () => {});\n");
+    run("commit", "-qam", "other PR");
+    const tip = run("rev-parse", "HEAD");
+    const git = new GitReader(["-C", root]);
+    const diff = fileDiff("src/a.test.ts", " import { mock } from './mock';\n+import { IAccount } from './account';\n+import { Other } from './other';");
+
+    expect(duplicateAdditions(git, tip, diff)).toEqual([
+      "src/a.test.ts: this change imports IAccount, which the target branch already has in this file (another change landed it); merging would duplicate it and likely break the build",
+    ]);
+    expect(duplicateAdditions(git, base, diff)).toEqual([]);
+    expect(analyzeImpact(git, base, diff, 12, tip).signals[0]).toContain("imports IAccount");
+    expect(analyzeImpact(git, base, diff).signals).toEqual([]);
+    // Indented "import" text (code inside a string fixture) isn't a module import.
+    const fixture = fileDiff("src/a.test.ts", "+  const src = `\n+    import { IAccount } from './account';\n+  `;");
+    expect(duplicateAdditions(git, tip, fixture)).toEqual([]);
+    // Editing an existing import line (A → A, B) doesn't count A as a duplicate.
+    const edit = fileDiff("src/a.test.ts", "-import { mock } from './mock';\n+import { mock, spy } from './mock';");
+    expect(duplicateAdditions(git, tip, edit)).toEqual([]);
   });
 });
 

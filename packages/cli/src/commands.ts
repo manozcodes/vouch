@@ -169,8 +169,10 @@ export async function verify(ctx: Ctx, opts: VerifyOptions): Promise<{ packet: P
   if (!diff.trim()) throw new Error(`No changes since ${base} (merge-base ${mergeBase.slice(0, 8)}) to verify`);
 
   const { tests } = findExistingTests(repo, mergeBase, contract, diff, opts.testContextKb);
-  const impact = analyzeImpact(repo, mergeBase, diff);
-  ctx.log(`Verifying against ${path} (base ${base} @ ${mergeBase.slice(0, 8)})`);
+  // The target may have moved on since this branch started; check additions against its tip too.
+  const targetTip = repo.resolve(base);
+  const impact = analyzeImpact(repo, mergeBase, diff, 12, targetTip);
+  ctx.log(`Verifying against ${path} (base ${base} @ ${mergeBase.slice(0, 8)}${targetTip !== mergeBase ? `, target tip ${targetTip.slice(0, 8)}` : ""})`);
   ctx.log(`  context: ${tests.length} existing test file(s)${tests.length ? `: ${tests.slice(0, 10).map((t) => t.path).join(", ")}` : ""}`);
   if (impact.signals.length || impact.symbols.some((s) => s.dependents)) {
     ctx.log(`  impact: ${impact.signals.length} signal(s), changed code used in up to ${Math.max(0, ...impact.symbols.map((s) => s.dependents))} other file(s)`);
