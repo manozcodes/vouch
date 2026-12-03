@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import type { Effort } from "@vouchdev/core";
+import type { Backend, Effort } from "@vouchdev/core";
 import { check, init, newIntent, verify, type FailOn } from "./commands.ts";
 import { defaultCtx, type Ctx } from "./context.ts";
 
@@ -15,7 +15,9 @@ Usage:
   vouch check [files...]             validate contract files (no model calls)
 
 Model options (new, verify): --model ID (default claude-opus-5-5 or VOUCH_MODEL), --effort low|medium|high
-Auth: ANTHROPIC_API_KEY or an 'ant auth login' profile. --issue uses the gh CLI.
+  --backend api           Anthropic API, billed as API credits (default; ANTHROPIC_API_KEY or 'ant auth login')
+  --backend claude-code   your own Claude Pro/Max plan through the local 'claude' CLI (personal use only)
+  Or set VOUCH_BACKEND. --issue uses the gh CLI.
 
 Exit codes: 0 ok, 1 the verdict tripped --fail-on (default: fail) or a contract is invalid, 2 error.`;
 
@@ -41,6 +43,7 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
         "test-context-kb": { type: "string", default: "24" },
         model: { type: "string" },
         effort: { type: "string" },
+        backend: { type: "string" },
         cwd: { type: "string" },
         help: { type: "boolean", short: "h" },
       },
@@ -54,6 +57,7 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
   const ctx = ctxFor({
     ...(values.model ? { model: values.model } : {}),
     ...(values.effort ? { effort: values.effort as Effort } : {}),
+    ...(values.backend ? { backend: values.backend as Backend } : {}),
   });
   if (values.cwd) ctx.cwd = values.cwd;
   if (values.help || !cmd) {

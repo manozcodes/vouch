@@ -1,5 +1,5 @@
 import { createInterface } from "node:readline/promises";
-import type { LlmOptions } from "@vouchdev/core";
+import type { Backend, LlmOptions } from "@vouchdev/core";
 
 /** Everything a command touches outside its arguments, so tests can swap it out. */
 export interface Ctx {
@@ -34,9 +34,10 @@ export function defaultCtx(llm: LlmOptions): Ctx {
   };
 }
 
-/** Opus 5.5 list price, USD per million tokens. Shown so users see what a run cost. */
-export function costLine(usage: { inputTokens: number; outputTokens: number }, model: string): string {
+/** One line of what a run used. API runs show an approximate price at Opus 5.5 list rates (USD per million tokens). */
+export function costLine(usage: { inputTokens: number; outputTokens: number }, model: string, backend: Backend = "api"): string {
+  const tokens = `${usage.inputTokens.toLocaleString()} in / ${usage.outputTokens.toLocaleString()} out tokens (${model})`;
+  if (backend === "claude-code") return `${tokens} · on your Claude plan via Claude Code, no API credits`;
   const usd = (usage.inputTokens * 4 + usage.outputTokens * 20) / 1e6;
-  const price = model.startsWith("claude-opus-5") ? ` · ~$${usd.toFixed(3)}` : "";
-  return `${usage.inputTokens.toLocaleString()} in / ${usage.outputTokens.toLocaleString()} out tokens (${model})${price}`;
+  return `${tokens}${model.startsWith("claude-opus-5") ? ` · ~$${usd.toFixed(3)}` : ""}`;
 }

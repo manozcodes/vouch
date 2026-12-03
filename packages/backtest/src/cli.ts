@@ -5,12 +5,12 @@ import { score } from "./score.ts";
 
 const USAGE = `Usage:
   pnpm backtest collect <owner/repo> [--n 15] [--held-per-reverted 1] [--match-days 60] [--max-diff-kb 120] [--min-age-days 30] [--require-issue]
-  pnpm backtest run     <owner/repo> [--concurrency 3] [--limit N] [--prs 12,34] [--test-context-kb 24] [--reverify] [--model ID] [--effort high]
+  pnpm backtest run     <owner/repo> [--concurrency 3] [--limit N] [--prs 12,34] [--test-context-kb 24] [--reverify] [--model ID] [--effort high] [--backend api|claude-code]
   pnpm backtest context <owner/repo> [--prs 12,34] [--test-context-kb 24]   (preview the existing tests the verifier would see; no credits)
   pnpm backtest reverdict <owner/repo>   (re-apply scope + verdict rules offline; no API calls)
   pnpm backtest score   <owner/repo>
 
-Env: GITHUB_TOKEN or a \`gh auth login\` session (recommended), ANTHROPIC_API_KEY (or an \`ant auth login\` profile), VOUCH_MODEL.
+Env: GITHUB_TOKEN or a \`gh auth login\` session (recommended), ANTHROPIC_API_KEY (or an \`ant auth login\` profile), VOUCH_MODEL, VOUCH_BACKEND (api or claude-code).
 Data is written to backtest-data/<owner>__<repo>/.`;
 
 const { positionals, values } = parseArgs({
@@ -29,6 +29,7 @@ const { positionals, values } = parseArgs({
     reverify: { type: "boolean", default: false },
     model: { type: "string" },
     effort: { type: "string" },
+    backend: { type: "string" },
     help: { type: "boolean", short: "h" },
   },
 });
@@ -64,6 +65,7 @@ try {
       reverify: values.reverify,
       model: values.model,
       effort: values.effort as never,
+      ...(values.backend ? { backend: values.backend as never } : {}),
       log,
     });
     const failed = records.filter((r) => !r.ok).length;

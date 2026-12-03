@@ -34,6 +34,15 @@ pnpm vouch verify 142-refund-flow --fail-on attention --out packet.json
 pnpm vouch check                     # validates every contract; no model calls
 ```
 
+### Use your Claude plan instead of API credits
+
+For your own local runs, add `--backend claude-code` (or set `VOUCH_BACKEND=claude-code`, which the backtest also reads). Vouch then sends each model call through the local `claude` CLI in print mode, using your Claude Pro/Max login. Usage counts against your plan's limits, not API credits.
+
+- Needs Claude Code 2.1.280 or newer (`claude update`, or `npm i -g @anthropic-ai/claude-code@latest`) and a one-time `claude` login.
+- Run it from your own terminal. Claude Code refuses to start inside another Claude Code session, and Vouch respects that.
+- `ANTHROPIC_API_KEY` is removed from the child process, so the call can't silently bill API credits.
+- Personal use only. Anthropic doesn't allow products to offer claude.ai login to their users, so the GitHub Action and anything you ship use API keys (`--backend api`, the default).
+
 `verify` compares your work with the merge-base of `--base` (default: origin's default branch, else `main`). It includes uncommitted edits and new untracked files, and leaves out `.vouch/` itself. It also gives the verifier related tests from the merge-base as context. Without an argument it picks the only contract, or the one whose id or number appears in the branch name. Exit code 1 means the verdict tripped `--fail-on` (default `fail`), so it can gate CI. Each run prints its token use and approximate cost.
 
 The interviewer always considers asking what existing behaviour must keep working. In the backtest, PRs were rolled back for side effects more often than for unmet criteria, which is also why the Proof Packet now leads with risk and what could break.
