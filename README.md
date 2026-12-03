@@ -1,5 +1,9 @@
 # Vouch
 
+[![CI](https://github.com/manozcodes/vouch/actions/workflows/ci.yml/badge.svg)](https://github.com/manozcodes/vouch/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+
 > Every agent change, vouched for.
 
 You write down what a change should do (an **Intent Contract**). You or any agent does the work. Vouch checks the result against the contract and gives you a **Proof Packet**: which criteria are proven by tests, what could break, and what's out of scope, so you can sign off in a minute.
@@ -69,7 +73,7 @@ Secrets can go in a `.env` file in the folder you run Vouch from (see [.env.exam
 |---|---|
 | `packages/spec` | **Open standard.** Intent Contract + Proof Packet schemas (zod), contract file parser/serializer, deterministic scope check and verdict policy. |
 | `packages/core` | Contract drafter, interviewer, independent verifier, ecosystem packs, computed impact (blast radius), repo profile, learning from signals, missing-test drafter, Proof Packet renderer. |
-| `packages/cli` | **Open.** `vouch` CLI and the GitHub Action's logic. Bundles to one dependency-free file. |
+| `packages/cli` | **Open.** `vouch` CLI, the MCP server for coding agents (`vouch mcp`), and the GitHub Action's logic. Bundles to one dependency-free file. |
 | `action.yml` | **Open.** GitHub Action: verifies each PR and posts the Proof Packet as a comment and a check. |
 | `packages/backtest` | Backtests the verifier on merged open-source PRs. |
 
@@ -93,6 +97,7 @@ vouch refine --check                 # CI: exit 1 if refine would change anythin
 vouch check                          # validates every contract; no model calls
 vouch feedback R2 dismiss "why"      # tell Vouch a finding was wrong (or confirm it was right)
 vouch learn                          # refresh the repo profile and propose team conventions
+vouch mcp                            # run as an MCP server for coding agents (see below)
 ```
 
 `vouch refine` is rule-based and deterministic: running it twice changes nothing the second time, so `--check` right after `--yes` passes. It fixes whitespace, capitalisation and final punctuation, globs like `src/` (which match nothing) to `src/**`, and duplicate globs. It also raises `low` risk to `medium` when the scope reaches auth, payments, billing, migrations, security or secrets. Things that need judgement are printed as notes and never rewritten: vague words such as "properly" or "should work", repeated criteria, over-long criteria, missing scope, and globs that are both allowed and denied. Formatting-only differences don't count as changes, so hand-written files are left alone unless something real changes. If they do change, the note warns that YAML comments will be dropped.
@@ -113,6 +118,42 @@ For your own local runs, add `--backend claude-code` (or set `VOUCH_BACKEND=clau
 Before verifying, Vouch computes the change's **impact** from the repository at the merge-base, with no model call. It finds the changed declarations and how many other shipped files reference them. It also records side-effect signals: package loading fields (`type`, `exports`, `main`…), removed exports, changed named literals such as `timeout: 30 → 60`, dependency and build changes, and sensitive paths. It also flags **merge duplicates**: imports or top-level declarations the change adds that the target branch's current tip already has in the same file. That happens when two PRs each pass on their own but break the build together. The verifier treats these as facts for its risk call, and the packet shows them under **Side-effect signals** and **Used elsewhere**.
 
 The interviewer always considers asking what existing behaviour must keep working. In the backtest, PRs were rolled back for side effects more often than for unmet criteria, which is also why the Proof Packet now leads with risk and what could break.
+
+## Use Vouch from your coding agent (MCP)
+
+`vouch mcp` runs Vouch as an [MCP](https://modelcontextprotocol.io) server, so a coding agent (Claude Code, Cursor, VS Code Copilot, or any MCP client) works *against* your contract. It reads the contract before starting, checks its scope while it works, and asks for an independent Proof Packet when it thinks it's done. The agent never grades its own work: verification is a separate model call that sees the diff and the tests, not the agent's own claims.
+
+**Connect it** (run in your project, after `pnpm run setup` has put `vouch` on your PATH):
+
+```bash
+# Claude Code — shared with your team through .mcp.json
+claude mcp add --scope project vouch -- vouch mcp
+```
+
+```jsonc
+// Cursor: .cursor/mcp.json
+{ "mcpServers": { "vouch": { "command": "vouch", "args": ["mcp"] } } }
+```
+
+```jsonc
+// VS Code: .vscode/mcp.json
+{ "servers": { "vouch": { "type": "stdio", "command": "vouch", "args": ["mcp"] } } }
+```
+
+**What the agent gets:**
+
+| Tool | What it does | Model call |
+|---|---|---|
+| `vouch_list_contracts` | The Intent Contracts in this repo | no |
+| `vouch_get_contract` | Intent, criteria, allowed and denied paths, the repo's stack and approved conventions | no |
+| `vouch_check_scope` | Is the work so far in scope? Side-effect signals, including merge duplicates with the target branch | no |
+| `vouch_verify` | The Proof Packet as text and structured data (verdict, criteria, risks), optionally with drafts of missing tests | yes |
+| `vouch_draft_contract` | Drafts a contract from your request; saves it only when asked, after you approve | yes |
+| `vouch_doctor` | Setup check, for when a tool reports a setup problem | no |
+
+It also provides resources (`vouch://contracts/{id}`, `vouch://profile`, `vouch://conventions`) and an **`implement_contract`** prompt that walks the agent through the loop: read the contract, implement within scope with a test per criterion, check scope, verify, fix gaps, and hand you the packet.
+
+**Model access inside an agent:** `vouch_verify` and `vouch_draft_contract` use the Anthropic API, through `ANTHROPIC_API_KEY`, a `.env` file in the project, or `ant auth login`. The Claude-plan backend can't run inside Claude Code, which refuses to nest. If a tool reports a setup problem, the agent can call `vouch_doctor`.
 
 ## Any language, framework or stack
 
@@ -209,3 +250,14 @@ The verifier (an LLM) gathers evidence. A fixed rule in `spec/src/packet.ts` dec
 - **pass:** every criterion proven, in scope, not high risk
 
 The risk used is whichever is stricter: the contract's declared risk or the verifier's assessment.
+
+## Community
+
+- **Questions, ideas, bugs:** open an [issue](https://github.com/manozcodes/vouch/issues/new/choose). The forms ask for what helps, such as `vouch doctor` output.
+- **Contributing:** start with [CONTRIBUTING.md](CONTRIBUTING.md). Language packs are a great first contribution. Commits are signed off under the [DCO](https://developercertificate.org).
+- **Security:** report privately; see [SECURITY.md](SECURITY.md).
+- **Conduct:** everyone follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## License
+
+[MIT](LICENSE). The contract and Proof Packet formats in `packages/spec` are part of that, so any tool can read and write them.

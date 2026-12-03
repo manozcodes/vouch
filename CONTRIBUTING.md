@@ -2,6 +2,10 @@
 
 Thanks for helping. This covers getting a working checkout, how the code is laid out, and the few rules that keep Vouch trustworthy.
 
+Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md). Found a security problem? Report it privately, as described in [SECURITY.md](SECURITY.md), not as an issue.
+
+**Good first contributions:** issues labelled [`good first issue`](https://github.com/manozcodes/vouch/labels/good%20first%20issue). Adding or improving support for a language (an [ecosystem pack](#adding-an-ecosystem-pack)) is a great place to start, since it's mostly data plus a few tests. Not sure where to begin? Open an issue and say what you're interested in.
+
 ## Setup
 
 ```bash
@@ -21,11 +25,12 @@ pnpm check              # typecheck + tests + build; the same as CI
 |---|---|
 | `packages/spec` | The open contract and packet format: zod schemas, contract parsing, scope check, verdict policy. Keep it small and dependency-light. |
 | `packages/core` | The engine: model calls (`llm.ts`, `claude-code.ts`), drafting, interview, verification, impact analysis, ecosystem packs, repo profile, learning, rendering. |
-| `packages/cli` | The `vouch` command and the GitHub Action logic (`action.ts`). Thin wrappers over core. |
+| `packages/cli` | The `vouch` command, the MCP server (`mcp.ts`, tested with a real MCP client in memory) and the GitHub Action logic (`action.ts`). Thin wrappers over core. |
 | `packages/backtest` | Research harness that runs Vouch on real open-source PRs. |
 | `action.yml` | The GitHub Action definition. |
 | `scripts/build-cli.mjs` | Bundles the CLI into `packages/cli/dist/vouch.mjs`. |
 | `.vouch/` | Vouch dogfooding itself: contracts for its own features. |
+| `docs/` | Maintainer docs, e.g. the [going-public checklist](docs/GOING-PUBLIC.md). |
 
 ## Rules of the road
 
@@ -54,11 +59,23 @@ Commit the contract with the change. The verifier has caught real bugs in Vouch 
 - Trying `vouch new` / `vouch verify` for real: an API key, `ant auth login`, or your Claude plan with `--backend claude-code` (run from a normal terminal, not inside Claude Code). `vouch doctor` tells you which you have.
 - Backtests run dozens of model calls. Use `--backend claude-code` to use your plan's limits instead of API credits, and try `--limit 2` first.
 
+## Sign your commits (DCO)
+
+Vouch is MIT licensed, and contributions come in under the same license. Instead of a contributor agreement, we use the [Developer Certificate of Origin](https://developercertificate.org): by signing off a commit, you certify that you wrote it, or otherwise have the right to submit it under the project's license. Add the sign-off with `-s`:
+
+```bash
+git commit -s -m "Add Scala ecosystem pack"
+# adds:  Signed-off-by: Your Name <you@example.com>
+```
+
+To sign every commit in this repo automatically, set up a commit-message hook, or just make `-s` a habit (`git config alias.cs "commit -s"`). CI checks every commit in a pull request. If you forgot, fix it with `git rebase --signoff origin/main` and `git push --force-with-lease`.
+
 ## Pull requests
 
-1. Branch from `main`, keep the change focused, and add tests for new behaviour.
-2. `pnpm check` passes locally (CI runs the same on Node 20 and 22).
-3. In the PR description, say what changed, why, and how you verified it. Include the Proof Packet if you used Vouch.
+1. Fork the repository (or branch, if you're a collaborator) from `main`. Keep the change focused, and add tests for new behaviour.
+2. `pnpm check` passes locally (CI runs the same on Node 20 and 22), and every commit is signed off.
+3. Fill in the pull request template: what changed, why, and how you verified it. Include the Proof Packet if you used Vouch.
+4. A maintainer reviews it (see `.github/CODEOWNERS`). Expect friendly questions; small follow-up commits are normal.
 
 ## Adding an ecosystem pack
 

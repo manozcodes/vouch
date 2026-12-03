@@ -1,0 +1,102 @@
+# Going public: owner checklist
+
+Everything left to do before this repository is made public, in order. Placeholders in the
+content are marked `TODO(owner)`; find them all with:
+
+```bash
+grep -rn "TODO(owner)" --exclude-dir=node_modules --exclude-dir=.git .
+```
+
+Delete this file once you're done (or keep it as a record).
+
+## 1. Fill in the placeholders
+
+- [ ] `CODE_OF_CONDUCT.md`: replace `conduct@vouch.invalid` with a real address people can report conduct problems to.
+- [ ] `SECURITY.md`: replace `security@vouch.invalid` with a real address. It's a fallback; most reports will use GitHub's private reporting (step 5).
+
+A shared inbox or alias is better than a personal address. Remove the `TODO(owner)` comment lines once filled.
+
+## 2. Settle the name
+
+"Vouch" is also the name of a startup insurer and of a popular open-source SSO proxy (vouch-proxy). The npm names `@vouchdev/cli` and `@vouchdev/spec` were free as of December 2026; the `vouchdev` npm organisation still has to be created. Renaming later means changing the package names, the Action's `uses:` line and every link, so decide before launch.
+
+- [ ] Keep "Vouch", or pick a new name.
+- [ ] Create the npm organisation (npmjs.com → Add organization) if you'll publish packages.
+
+## 3. Take the business plan out of the history
+
+`BRIEF.md` (pricing, segments, go-to-market, riskiest assumption) is in the git history. Deleting the file isn't enough: anyone could read it from an old commit once the repository is public. Nothing else in the repository references it.
+
+- [ ] Save `BRIEF.md` somewhere private (a private repo, notes app or doc).
+- [ ] Rewrite the history without it. This needs a force push, and everyone with a clone must re-clone afterwards:
+
+```bash
+# Back up the full repository first
+git clone --mirror https://github.com/manozcodes/vouch.git vouch-backup.git
+
+# Rewrite in a fresh clone (install the tool: brew install git-filter-repo, or pip install git-filter-repo)
+git clone https://github.com/manozcodes/vouch.git vouch-clean
+cd vouch-clean
+git filter-repo --invert-paths --path BRIEF.md
+git log --all --oneline -- BRIEF.md          # must print nothing
+
+# Replace GitHub's history (filter-repo removes the remote on purpose)
+git remote add origin https://github.com/manozcodes/vouch.git
+git push --force --all
+git push --force --tags
+```
+
+- [ ] Tell collaborators to delete their clone and clone again. Pulling into an old clone brings the old history back.
+- [ ] Check the files that are about to become public:
+  - `README.md` publishes the backtest findings. That's intended, and they're honest, including the failed replication.
+  - `backtest-data/` is gitignored and was never committed.
+  - `.vouch/` holds Vouch's own contracts and profile, which are fine to publish.
+
+## 4. Make it public
+
+- [ ] `gh repo edit manozcodes/vouch --visibility public --accept-visibility-change-consequences`
+- [ ] Add a description, website and topics, e.g.:
+
+```bash
+gh repo edit manozcodes/vouch \
+  --description "Intent contracts and independent Proof Packets for AI-written code" \
+  --add-topic ai-agents --add-topic code-review --add-topic developer-tools --add-topic github-actions --add-topic llm
+```
+
+## 5. Settings that only work once it's public
+
+- [ ] **Private vulnerability reporting** (SECURITY.md points to it). GitHub returns 404 for this on private repositories:
+
+```bash
+gh api -X PUT repos/manozcodes/vouch/private-vulnerability-reporting
+```
+
+- [ ] **Protect `main`.** Changes then go through pull requests with passing CI, the DCO check and a review; nobody can force-push. Branch protection on private repositories needs a paid plan, which is why it isn't on yet. `enforce_admins: false` lets you, the admin, merge your own PRs while you're the only maintainer.
+
+```bash
+gh api -X PUT repos/manozcodes/vouch/branches/main/protection --input - <<'EOF'
+{
+  "required_status_checks": { "strict": true, "contexts": ["check (20)", "check (22)", "DCO sign-off"] },
+  "enforce_admins": false,
+  "required_pull_request_reviews": { "required_approving_review_count": 1, "require_code_owner_reviews": true },
+  "restrictions": null,
+  "allow_force_pushes": false,
+  "allow_deletions": false
+}
+EOF
+```
+
+- [ ] **Discussions** for questions and ideas: `gh repo edit manozcodes/vouch --enable-discussions`, then add a link in `.github/ISSUE_TEMPLATE/config.yml`.
+- [ ] **The Action for everyone:** once the repository is public, `uses: manozcodes/vouch@main` works in any repository. Remove the "While this repository is private" paragraph from the README's GitHub Action section.
+
+## 6. Invite people in
+
+- [ ] Open 5–10 real `good first issue`s so newcomers have somewhere to start. Candidates from known gaps:
+  - ecosystem packs for Scala, C/C++, Haskell, Zig, Lua, Clojure;
+  - Windows support in CI (`git diff --no-index /dev/null` and path handling are untested there);
+  - `/vouch confirm|dismiss` replies on PR comments, recorded as feedback by the Action;
+  - a JSON Schema for contracts, for editor autocomplete;
+  - an HTTP (remote) mode for `vouch mcp`, and listing it in MCP registries.
+- [ ] Add a short demo (GIF or asciinema) of `vouch new` → `vouch verify` to the top of the README.
+- [ ] Write up the backtest results as the launch post: what worked (packets named the real cause of 61% of reverts that stated one, against 0% for a control), and what didn't (no revert prediction). Link it from the README.
+- [ ] Packaging (separate work): publish `@vouchdev/cli` to npm, tag Action releases (`v1`), list the Action on the Marketplace.

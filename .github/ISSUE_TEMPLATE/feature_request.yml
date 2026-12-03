@@ -1,0 +1,27 @@
+name: Feature or idea
+description: Suggest something Vouch should do, or do differently.
+labels: [enhancement, triage]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way today? Concrete examples help most.
+      placeholder: When an agent opens 10 PRs a day, I can't tell which Proof Packets need me first…
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: Your idea for a solution, if you have one. Rough is fine.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do today instead
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Want to build it?
+      options:
+        - label: I'd like to work on this (we'll help you get started)
