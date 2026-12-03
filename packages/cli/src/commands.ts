@@ -5,6 +5,7 @@ import {
   findExistingTests,
   interviewQuestions,
   renderPacketMarkdown,
+  resolveBackend,
   verifyChange,
   withClarifications,
 } from "@vouchdev/core";
@@ -97,7 +98,7 @@ export async function newIntent(ctx: Ctx, opts: NewOptions): Promise<{ contract:
   add(drafted.usage);
   model = drafted.model;
   const text = serializeContract(drafted.contract);
-  ctx.log(costLine(usage, model));
+  ctx.log(costLine(usage, model, resolveBackend(ctx.llm)));
 
   if (opts.dryRun) {
     ctx.out(text);
@@ -150,7 +151,7 @@ export async function verify(ctx: Ctx, opts: VerifyOptions): Promise<{ packet: P
     { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests },
     ctx.llm,
   );
-  ctx.log(costLine(usage, packet.verifier.model));
+  ctx.log(costLine(usage, packet.verifier.model, resolveBackend(ctx.llm)));
 
   ctx.out(opts.json ? JSON.stringify(packet, null, 2) : renderPacketMarkdown(packet, contract));
   if (opts.out) {
