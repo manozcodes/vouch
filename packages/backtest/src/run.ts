@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { changedFilesFromDiff, draftContract, renderPacketMarkdown, verifyChange, type LlmOptions } from "@vouchdev/core";
 import { checkScope, computeVerdict, parseContract, serializeContract, type ProofPacket } from "@vouchdev/spec";
-import { existingTestsFor } from "./context.ts";
+import { baseContextFor, existingTestsFor } from "./context.ts";
 import { Store, type CasesFile, type RunRecord } from "./store.ts";
 
 export interface RunOptions extends LlmOptions {
@@ -11,6 +11,8 @@ export interface RunOptions extends LlmOptions {
   prs?: number[];
   /** Byte budget (KB) of existing related tests shown to the verifier. 0 = diff only. */
   testContextKb: number;
+  /** Give the verifier computed blast radius (changed code's dependents, side-effect signals). Default true. */
+  impact?: boolean;
   /** Re-verify PRs that already have a packet, reusing their contracts. Old packets go to packets-prev/. */
   reverify?: boolean;
   log?: (msg: string) => void;
@@ -56,8 +58,14 @@ export async function run(repo: string, opts: RunOptions): Promise<RunRecord[]> 
           store.write(serializeContract(contract), "contracts", `${c.pr}.md`);
         }
         const diff = store.read("diffs", `${c.pr}.diff`);
-        const { tests: existingTests } = await existingTestsFor(store, c, contract, diff, opts.testContextKb);
-        const { packet, usage: vu } = await verifyChange({ contract, diff, subject: { repo, pr: c.pr }, existingTests }, opts);
+        const { tests: existingTests, impact } = await baseContextFor(store, c, contract, diff, {
+          testContextKb: opts.testContextKb,
+          impact: opts.impact ?? true,
+        });
+        const { packet, usage: vu } = await verifyChange(
+          { contract, diff, subject: { repo, pr: c.pr }, existingTests, ...(impact ? { impact } : {}) },
+          opts,
+        );
         if (store.has("packets", `${c.pr}.json`)) {
           mkdirSync(store.path("packets-prev"), { recursive: true });
           store.write(store.read("packets", `${c.pr}.json`), "packets-prev", `${c.pr}.json`);

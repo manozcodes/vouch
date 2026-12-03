@@ -14,6 +14,9 @@ importers:
       '@types/picomatch':
         specifier: ^4.0.3
         version: 4.0.3
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
@@ -34,17 +37,16 @@ importers:
         version: link:../spec
 
   packages/cli:
-    dependencies:
+    devDependencies:
+      '@anthropic-ai/sdk':
+        specifier: ^1.16.0
+        version: 1.16.0(zod@4.6.7)
       '@vouchdev/core':
         specifier: workspace:^
         version: link:../core
       '@vouchdev/spec':
         specifier: workspace:^
         version: link:../spec
-    devDependencies:
-      '@anthropic-ai/sdk':
-        specifier: ^1.16.0
-        version: 1.16.0(zod@4.6.7)
 
   packages/core:
     dependencies:

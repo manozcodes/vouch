@@ -184,6 +184,13 @@ describe("vouch new", () => {
     expect(gaveUp.log.join("\n")).toContain("No description given");
   });
 
+  it("reads multi-line details until an empty line", async () => {
+    const { client, prompts } = fakeModel({ questions: [] }, draft);
+    const h = harness(root, client, ["Partial refunds", "Support asked for it.", "Never refund more than paid.", ""]);
+    expect(await main(["new", "--id", "multi"], h.ctxFor)).toBe(0);
+    expect(prompts[0]).toContain("Request body:\nSupport asked for it.\nNever refund more than paid.");
+  });
+
   it("skips the interview when no one can answer, and refuses to overwrite", async () => {
     const first = fakeModel(draft);
     expect(await main(["new", "--title", "Partial refunds"], harness(root, first.client).ctxFor)).toBe(0);
@@ -229,6 +236,52 @@ describe("vouch verify", () => {
     const packet = JSON.parse(readFileSync(join(root, "packet.json"), "utf8"));
     expect(packet.contractId).toBe("7-refunds");
     expect(packet.subject.headSha).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it("drafts tests for unproven criteria and writes only new files inside the repo", async () => {
+    const suggestion = {
+      tests: [
+        { criterionIds: ["AC1"], path: "test/billing/partial-refund.test.ts", code: "it('refunds one item', () => {});", note: "asserts the item price" },
+        { criterionIds: ["AC1"], path: "test/billing/refund.test.ts", code: "overwrite me", note: "exists already" },
+        { criterionIds: ["AC1"], path: "../escape.test.ts", code: "nope", note: "outside" },
+        { criterionIds: ["AC9"], path: "test/other.test.ts", code: "x", note: "not a gap" },
+      ],
+      manualChecks: [{ criterionId: "AC1", steps: "1. Open an order 2. Refund one item" }],
+    };
+    const { client, prompts } = fakeModel(verdict("unproven"), suggestion);
+    const h = harness(root, client);
+    expect(await main(["verify", "--write-tests"], h.ctxFor)).toBe(0);
+
+    expect(prompts[1]).toContain("- AC1 (unproven): Refunding one item returns its price.");
+    expect(readFileSync(join(root, "test/billing/partial-refund.test.ts"), "utf8")).toBe("it('refunds one item', () => {});\n");
+    expect(readFileSync(join(root, "test/billing/refund.test.ts"), "utf8")).not.toContain("overwrite me");
+    expect(existsSync(join(root, "..", "escape.test.ts"))).toBe(false);
+    expect(existsSync(join(root, "test/other.test.ts"))).toBe(false);
+    const log = h.log.join("\n");
+    expect(log).toContain("wrote test/billing/partial-refund.test.ts");
+    expect(log).toContain("skipped test/billing/refund.test.ts: already exists");
+    expect(log).toContain("skipped ../escape.test.ts: outside the repository");
+    const md = h.out.join("\n");
+    expect(md).toContain("**Missing tests:** 3 drafted"); // all AC1 drafts are shown; AC9 isn't a gap
+    expect(md).not.toContain("test/other.test.ts");
+    expect(md).toContain("**AC1:** 1. Open an order 2. Refund one item");
+  });
+
+  it("skips the extra call when every criterion is proven", async () => {
+    const { client, prompts } = fakeModel(verdict("proven"));
+    expect(await main(["verify", "--suggest-tests"], harness(root, client).ctxFor)).toBe(0);
+    expect(prompts).toHaveLength(1);
+  });
+
+  it("gives the verifier computed impact", async () => {
+    write(root, "src/checkout.ts", "import { refund } from './billing/refund';\n");
+    git(root, "add", "src/checkout.ts");
+    git(root, "commit", "-q", "-m", "checkout");
+    write(root, "src/billing/refund.ts", "export const refund = (n = 2) => n;\n");
+    const { client, prompts } = fakeModel(verdict("proven"));
+    expect(await main(["verify", "--base", "HEAD"], harness(root, client).ctxFor)).toBe(0);
+    expect(prompts[0]).toContain("## Impact (computed from the repository before the change");
+    expect(prompts[0]).toContain("- refund (src/billing/refund.ts): 1 file(s), e.g. src/checkout.ts");
   });
 
   it("maps the verdict to an exit code with --fail-on", async () => {

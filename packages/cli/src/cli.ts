@@ -11,7 +11,7 @@ Usage:
             [--title "..."] [--body "..."] [--id name] [--no-interview] [--dry-run] [--force]
   vouch verify [contract]            verify this branch's change against its contract
             [--base main] [--json] [--out packet.json] [--fail-on fail|attention|never]
-            [--test-context-kb 24]
+            [--test-context-kb 24] [--suggest-tests] [--write-tests]
   vouch check [files...]             validate contract files (no model calls)
 
 Model options (new, verify): --model ID (default claude-opus-5-5 or VOUCH_MODEL), --effort low|medium|high
@@ -41,11 +41,14 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
         out: { type: "string" },
         "fail-on": { type: "string", default: "fail" },
         "test-context-kb": { type: "string", default: "24" },
+        "suggest-tests": { type: "boolean", default: false },
+        "write-tests": { type: "boolean", default: false },
         model: { type: "string" },
         effort: { type: "string" },
         backend: { type: "string" },
         cwd: { type: "string" },
         help: { type: "boolean", short: "h" },
+        version: { type: "boolean", short: "v" },
       },
     });
   } catch (e) {
@@ -60,6 +63,10 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
     ...(values.backend ? { backend: values.backend as Backend } : {}),
   });
   if (values.cwd) ctx.cwd = values.cwd;
+  if (values.version) {
+    ctx.out(`vouch ${process.env.VOUCH_CLI_VERSION ?? "dev"}`);
+    return 0;
+  }
   if (values.help || !cmd) {
     ctx.out(USAGE);
     return values.help ? 0 : 2;
@@ -90,6 +97,8 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
           ...(values.out ? { out: values.out } : {}),
           testContextKb: Number(values["test-context-kb"]),
           json: values.json,
+          suggestTests: values["suggest-tests"],
+          writeTests: values["write-tests"],
           failOn,
         });
         return exitCode;

@@ -9,8 +9,9 @@ A human gives the intent, any agent does the work, and Vouch proves the result s
 | Package | What it is |
 |---|---|
 | `packages/spec` | **Open standard.** Intent Contract + Proof Packet schemas (zod), contract file parser/serializer, deterministic scope check and verdict policy. |
-| `packages/core` | Contract drafter and independent verifier (Claude, structured outputs), diff helpers, Proof Packet markdown renderer. |
-| `packages/cli` | **Open.** `vouch` CLI: `init`, `new` (interviewer → contract file), `verify` (local Proof Packet), `check`. |
+| `packages/core` | Contract drafter, interviewer, independent verifier, computed impact (blast radius), missing-test drafter, Proof Packet renderer. |
+| `packages/cli` | **Open.** `vouch` CLI (`init`, `new`, `verify`, `check`) and the GitHub Action's logic. Bundles to one file for `npx`. |
+| `action.yml` | **Open.** GitHub Action: verifies each PR and posts the Proof Packet as a comment and a check. |
 | `packages/backtest` | Backtests the verifier on merged open-source PRs: does Vouch flag the PRs that were later reverted? |
 
 An example contract is in [examples/intents/142-refund-flow.md](examples/intents/142-refund-flow.md).
@@ -21,6 +22,7 @@ An example contract is in [examples/intents/142-refund-flow.md](examples/intents
 pnpm install
 pnpm test        # vitest, no API calls
 pnpm typecheck
+pnpm build       # bundles the CLI to packages/cli/dist/vouch.mjs (no dependencies; what `npx @vouchdev/cli` runs once published)
 ```
 
 ## CLI
@@ -31,8 +33,12 @@ pnpm vouch new --issue 142           # asks up to 5 questions, then drafts .vouc
 pnpm vouch new --title "Partial refunds" --no-interview
 pnpm vouch verify                    # checks this branch against its contract, prints a Proof Packet
 pnpm vouch verify 142-refund-flow --fail-on attention --out packet.json
+pnpm vouch verify --suggest-tests    # also drafts the tests for unproven criteria (one extra call)
+pnpm vouch verify --write-tests      # ...and saves them as new files to review and run
 pnpm vouch check                     # validates every contract; no model calls
 ```
+
+`vouch new` asks for a one-line description, then optional details over several lines (an empty line finishes). Slow steps show a live timer.
 
 ### Use your Claude plan instead of API credits
 
@@ -45,7 +51,19 @@ For your own local runs, add `--backend claude-code` (or set `VOUCH_BACKEND=clau
 
 `verify` compares your work with the merge-base of `--base` (default: origin's default branch, else `main`). It includes uncommitted edits and new untracked files, and leaves out `.vouch/` itself. It also gives the verifier related tests from the merge-base as context. Without an argument it picks the only contract, or the one whose id or number appears in the branch name. Exit code 1 means the verdict tripped `--fail-on` (default `fail`), so it can gate CI. Each run prints its token use and approximate cost.
 
+Before verifying, Vouch computes the change's **impact** from the repository at the merge-base, with no model call. It finds the changed declarations and how many other shipped files reference them. It also records side-effect signals: package loading fields (`type`, `exports`, `main`…), removed exports, changed named literals such as `timeout: 30 → 60`, dependency and build changes, and sensitive paths. The verifier treats these as facts for its risk call, and the packet shows them under **Side-effect signals** and **Used elsewhere**.
+
 The interviewer always considers asking what existing behaviour must keep working. In the backtest, PRs were rolled back for side effects more often than for unmet criteria, which is also why the Proof Packet now leads with risk and what could break.
+
+## GitHub Action
+
+Copy [examples/workflows/vouch.yml](examples/workflows/vouch.yml) into `.github/workflows/` and add an `ANTHROPIC_API_KEY` repository secret. On each PR the Action:
+
+1. Verifies the PR against its contract: the one named in the `contract` input, the only one, or the one named in the branch.
+2. Posts the Proof Packet as a PR comment. Re-runs update that comment instead of adding new ones. It also writes the packet to the job summary.
+3. Passes or fails the check by the `fail-on` input (`fail` by default, also `attention` or `never`).
+
+A PR without a contract gets a short note and passes, unless `require-contract: "true"`. The checkout needs `fetch-depth: 0`. The Action always uses the API: subscription login isn't allowed in CI or products. While this repository is private, only workflows in repositories with access to it can use `manozcodes/vouch@main`.
 
 ## Backtest
 
@@ -54,6 +72,7 @@ gh auth login                    # or export GITHUB_TOKEN; raises GitHub from 60
 ant auth login                   # or export ANTHROPIC_API_KEY; needed for `run`, spends API credits
 
 pnpm backtest collect owner/repo --n 15 --require-issue   # free: GitHub only
+pnpm backtest collect owner/repo --require-issue --merged-after 2026-07-01 --match-days 7   # PRs the model can't have seen
 pnpm backtest run owner/repo --limit 2     # try two first and check the output
 pnpm backtest run owner/repo
 pnpm backtest context owner/repo           # free: preview the existing tests each verifier will see

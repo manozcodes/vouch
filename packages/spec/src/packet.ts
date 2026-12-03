@@ -41,8 +41,21 @@ export const RiskResult = z.object({
   tier: RiskTier,
   blastRadius: z.array(z.string()),
   reasons: z.array(z.string()),
+  /** Computed, not model-written: changed code and how many other files reference it. */
+  dependents: z.array(z.object({ name: z.string(), file: z.string(), count: z.number().int().nonnegative() })).optional(),
+  /** Computed side-effect signals (packaging, removed exports, changed defaults, sensitive paths). */
+  signals: z.array(z.string()).optional(),
 });
 export type RiskResult = z.infer<typeof RiskResult>;
+
+/** A test drafted for a criterion the change didn't prove. Never counts as evidence until it runs. */
+export const SuggestedTest = z.object({
+  criterionIds: z.array(z.string()),
+  path: z.string(),
+  code: z.string(),
+  note: z.string(),
+});
+export type SuggestedTest = z.infer<typeof SuggestedTest>;
 
 export const Verdict = z.enum(["pass", "attention", "fail"]);
 export type Verdict = z.infer<typeof Verdict>;
@@ -64,6 +77,9 @@ export const ProofPacket = z.object({
   verdict: Verdict,
   verdictReasons: z.array(z.string()),
   summary: z.string(),
+  /** Drafted tests for unproven or weak criteria (vouch verify --suggest-tests). */
+  suggestedTests: z.array(SuggestedTest).optional(),
+  manualChecks: z.array(z.object({ criterionId: z.string(), steps: z.string() })).optional(),
 });
 export type ProofPacket = z.infer<typeof ProofPacket>;
 

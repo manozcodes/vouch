@@ -10,6 +10,11 @@ export interface CollectOptions {
   minAgeDays: number;
   /** Skip PRs without a linked issue, so every contract is drafted from intent, not from implementation. */
   requireIssue?: boolean;
+  /**
+   * Only PRs merged on or after this date (YYYY-MM-DD), for both groups. Set it past the
+   * model's training cutoff so the verifier can't simply remember which PRs were reverted.
+   */
+  mergedAfter?: string;
   /** Held PRs per reverted PR, each merged within `matchDays` of it (time-matched controls). Default 1. */
   heldPerReverted?: number;
   matchDays?: number;
@@ -51,7 +56,8 @@ export async function collect(repo: string, opts: CollectOptions): Promise<Cases
   // 1. Ground truth: PRs that a later merged PR reverted.
   const revertedBy = new Map<number, number>();
   const revertItems = new Map<number, IssueLike>();
-  for (const q of [`repo:${repo} is:pr is:merged in:body "reverts"`, `repo:${repo} is:pr is:merged in:title "revert"`]) {
+  const since = opts.mergedAfter ? ` merged:>=${opts.mergedAfter}` : "";
+  for (const q of [`repo:${repo} is:pr is:merged in:body "reverts"${since}`, `repo:${repo} is:pr is:merged in:title "revert"${since}`]) {
     for (let page = 1; page <= 3; page++) {
       const res = await searchIssues(q, { sort: "created", page });
       for (const item of res.items) revertItems.set(item.number, item);
@@ -77,6 +83,9 @@ export async function collect(repo: string, opts: CollectOptions): Promise<Cases
   
   const tryAdd = async (pr: IssueLike, reverted: boolean) => {
     if (!pr.pull_request?.merged_at) return skipped.push({ pr: pr.number, reason: "not merged" });
+    if (opts.mergedAfter && pr.pull_request.merged_at.slice(0, 10) < opts.mergedAfter) {
+      return skipped.push({ pr: pr.number, reason: `merged before ${opts.mergedAfter}` });
+    }
     const diff = await getPrDiff(repo, pr.number);
     const diffBytes = Buffer.byteLength(diff);
     if (diffBytes > opts.maxDiffKb * 1024) {
@@ -134,7 +143,8 @@ export async function collect(repo: string, opts: CollectOptions): Promise<Cases
   const day = (t: number) => new Date(t).toISOString().slice(0, 10);
   for (const rc of cases.filter((c) => c.reverted)) {
     const at = Date.parse(rc.mergedAt);
-    const from = day(at - matchDays * 86_400_000);
+    const earliest = at - matchDays * 86_400_000;
+    const from = day(opts.mergedAfter ? Math.max(earliest, Date.parse(opts.mergedAfter)) : earliest);
     const to = day(Math.min(at + matchDays * 86_400_000, cutoff));
     let added = 0;
     for (let page = 1; added < perReverted && page <= 3; page++) {
