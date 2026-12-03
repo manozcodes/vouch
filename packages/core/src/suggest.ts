@@ -27,7 +27,7 @@ Rules:
 
 /** Draft tests (or manual checks) for the criteria a Proof Packet left unproven or weak. */
 export async function suggestMissingTests(
-  input: { contract: IntentContract; packet: ProofPacket; diff: string; existingTests?: ExistingTest[] },
+  input: { contract: IntentContract; packet: ProofPacket; diff: string; existingTests?: ExistingTest[]; guidance?: string },
   opts?: LlmOptions,
 ): Promise<{ tests: SuggestedTest[]; manualChecks: { criterionId: string; steps: string }[]; usage: { inputTokens: number; outputTokens: number } }> {
   const gaps = input.packet.criteria.filter((c) => c.status !== "proven");
@@ -40,6 +40,7 @@ export async function suggestMissingTests(
     ...(input.existingTests?.length
       ? [`## Existing tests (for framework and style)\n\n${input.existingTests.map((t) => `### ${t.path}\n\n\`\`\`\n${t.content}\n\`\`\``).join("\n\n")}`]
       : []),
+    ...(input.guidance ? [input.guidance] : []),
   ].join("\n\n");
   const { data, usage } = await structuredCall(SuggestOutput, { system: SYSTEM, user }, opts);
   const wanted = new Set(gaps.map((c) => c.id));

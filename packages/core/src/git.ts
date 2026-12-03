@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import type { IntentContract } from "@vouchdev/spec";
 import { selectExistingTests, testSearchTerms, isTestSource, type ExistingTest } from "./context.ts";
+import { DEFAULT_ECOSYSTEMS, type Ecosystems } from "./ecosystems.ts";
 import { changedFilesFromDiff } from "./diff.ts";
 
 export class GitError extends Error {
@@ -54,26 +55,26 @@ export class GitReader {
   }
 
   /** For each test source file at `sha`, which of `terms` it mentions in its content or file name. */
-  grepTests(sha: string, terms: string[]): { path: string; matched: string[] }[] {
+  grepTests(sha: string, terms: string[], eco: Ecosystems = DEFAULT_ECOSYSTEMS): { path: string; matched: string[] }[] {
     const hits = new Map<string, Set<string>>();
     const add = (path: string, term: string) => (hits.get(path) ?? hits.set(path, new Set()).get(path)!).add(term);
     for (const term of terms) {
       for (const line of this.runAllow1("grep", "-l", "-F", "-e", term, sha).split("\n")) {
         const path = line.slice(sha.length + 1); // "<sha>:<path>"
-        if (path && isTestSource(path)) add(path, term);
+        if (path && isTestSource(path, eco)) add(path, term);
       }
     }
     // A test named after a changed file is relevant even if it never spells the name out.
     for (const path of this.files(sha)) {
-      if (!isTestSource(path)) continue;
+      if (!isTestSource(path, eco)) continue;
       const name = path.split("/").pop()!;
       for (const term of terms) if (name.includes(term)) add(path, term);
     }
     return [...hits].map(([path, set]) => ({ path, matched: [...set] }));
   }
 
-  testSourceCount(sha: string): number {
-    return this.files(sha).filter(isTestSource).length;
+  testSourceCount(sha: string, eco: Ecosystems = DEFAULT_ECOSYSTEMS): number {
+    return this.files(sha).filter((p) => isTestSource(p, eco)).length;
   }
 }
 
@@ -84,16 +85,18 @@ export function findExistingTests(
   contract: IntentContract,
   diff: string,
   budgetKb: number,
+  eco: Ecosystems = DEFAULT_ECOSYSTEMS,
 ): { tests: ExistingTest[]; terms: string[] } {
   if (budgetKb <= 0) return { tests: [], terms: [] };
   const changedFiles = changedFilesFromDiff(diff);
   const terms = testSearchTerms(contract, changedFiles);
   const tests = selectExistingTests({
-    matches: git.grepTests(sha, terms),
+    matches: git.grepTests(sha, terms, eco),
     changedFiles,
     read: (p) => git.show(sha, p),
     budgetBytes: budgetKb * 1024,
-    totalTests: git.testSourceCount(sha),
+    totalTests: git.testSourceCount(sha, eco),
+    eco,
   });
   return { tests, terms };
 }

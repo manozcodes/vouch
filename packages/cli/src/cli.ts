@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import type { Backend, Effort } from "@vouchdev/core";
 import { check, init, newIntent, refine, verify, type FailOn } from "./commands.ts";
+import { feedback, learn } from "./learn.ts";
 import { defaultCtx, type Ctx } from "./context.ts";
 
 export const USAGE = `vouch: give the intent, let any agent do the work, prove the result.
@@ -15,6 +16,9 @@ Usage:
   vouch refine [contract]            tidy a contract in place, after showing the diff (no model calls)
             [--yes] [--check]
   vouch check [files...]             validate contract files (no model calls)
+  vouch feedback <id> confirm|dismiss ["why"] [--contract id]
+                                     judge one finding (AC1, R1, S1, T1) from the last packet
+  vouch learn [--yes] [--no-propose] refresh the repo profile and propose team conventions from feedback
 
 Model options (new, verify): --model ID (default claude-opus-5-5 or VOUCH_MODEL), --effort low|medium|high
   --backend api           Anthropic API, billed as API credits (default; ANTHROPIC_API_KEY or 'ant auth login')
@@ -39,6 +43,8 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
         "no-interview": { type: "boolean", default: false },
         yes: { type: "boolean", short: "y", default: false },
         check: { type: "boolean", default: false },
+        contract: { type: "string" },
+        "no-propose": { type: "boolean", default: false },
         "dry-run": { type: "boolean", default: false },
         force: { type: "boolean", default: false },
         base: { type: "string" },
@@ -110,6 +116,13 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
       }
       case "refine":
         return await refine(ctx, { ...(rest[0] ? { contract: rest[0] } : {}), yes: values.yes, check: values.check });
+      case "feedback": {
+        const [finding, verdict, ...why] = rest;
+        if (!finding || !verdict) throw new Error('Usage: vouch feedback <finding-id> confirm|dismiss ["why"]');
+        return feedback(ctx, { finding, verdict, ...(why.length ? { reason: why.join(" ") } : {}), ...(values.contract ? { contract: values.contract } : {}) });
+      }
+      case "learn":
+        return await learn(ctx, { yes: values.yes, noPropose: values["no-propose"] });
       case "check":
         return check(ctx, rest) ? 1 : 0;
       default:

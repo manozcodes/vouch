@@ -5,6 +5,7 @@ import {
   analyzeImpact,
   findExistingTests,
   interviewQuestions,
+  loadEcosystems,
   lineDiff,
   refineContractText,
   renderPacketMarkdown,
@@ -22,6 +23,7 @@ import {
   type ProofPacket,
 } from "@vouchdev/spec";
 import { costLine, withProgress, type Ctx } from "./context.ts";
+import { cacheDraft, cachePacket, readGuidance, recordWrittenTests } from "./learn.ts";
 import { fetchIssue, slugify, type Request } from "./issue.ts";
 import { INTENTS_DIR, LocalRepo, VOUCH_DIR } from "./repo.ts";
 
@@ -36,6 +38,12 @@ Vouch's independent verifier then checks the change against the contract.
 - \`vouch new --issue 142\` drafts a contract from an issue, asking a few questions first
 - \`vouch verify\` checks your branch against its contract and prints a Proof Packet
 - \`vouch check\` validates every contract file (free, no model calls)
+- \`vouch feedback R2 dismiss "why"\` tells Vouch a finding was wrong (or \`confirm\` it was right)
+- \`vouch learn\` refreshes \`profile.md\` and proposes team conventions in \`learned.md\` from that feedback
+
+Vouch learns per repository and only from evidence: \`signals.jsonl\` records feedback, edits to
+drafted contracts, reverts, and which drafted tests were kept. Conventions take effect only once
+a person approves them. \`packs/\` holds custom ecosystem packs for languages Vouch doesn't know.
 `;
 
 /** `vouch init`: create .vouch/intents. Idempotent. */
@@ -71,7 +79,7 @@ export async function newIntent(ctx: Ctx, opts: NewOptions): Promise<{ contract:
 
   let body = request.body;
   if (opts.interview && ctx.ask) {
-    const iv = await withProgress(ctx, "Reading the request", () => interviewQuestions({ repo: slug, request, repoLayout: layout }, ctx.llm));
+    const iv = await withProgress(ctx, "Reading the request", () => interviewQuestions({ repo: slug, request, repoLayout: layout, guidance: readGuidance(repo, "contracts") }, ctx.llm));
     add(iv.usage);
     if (iv.questions.length) {
       ctx.log(`\n${iv.questions.length} question(s). Press enter to accept the suggested answer.\n`);
@@ -94,6 +102,7 @@ export async function newIntent(ctx: Ctx, opts: NewOptions): Promise<{ contract:
         repo: slug,
         request: { title: request.title, body },
         repoLayout: layout,
+        guidance: readGuidance(repo, "contracts"),
         ...(request.number ? { source: { kind: "github-issue" as const, ref: `${slug}#${request.number}` } } : {}),
       },
       ctx.llm,
@@ -114,6 +123,7 @@ export async function newIntent(ctx: Ctx, opts: NewOptions): Promise<{ contract:
   }
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
+  cacheDraft(repo, id, text); // `vouch learn` later compares it with the committed contract
   ctx.out(text);
   ctx.log(`\nWrote ${INTENTS_DIR}/${id}.md. Review it, edit anything that's wrong, and commit it with the work.`);
   return { contract: drafted.contract, path };
@@ -168,10 +178,11 @@ export async function verify(ctx: Ctx, opts: VerifyOptions): Promise<{ packet: P
   const { mergeBase, diff } = repo.changeSince(base);
   if (!diff.trim()) throw new Error(`No changes since ${base} (merge-base ${mergeBase.slice(0, 8)}) to verify`);
 
-  const { tests } = findExistingTests(repo, mergeBase, contract, diff, opts.testContextKb);
+  const eco = loadEcosystems(repo.root);
+  const { tests } = findExistingTests(repo, mergeBase, contract, diff, opts.testContextKb, eco);
   // The target may have moved on since this branch started; check additions against its tip too.
   const targetTip = repo.resolve(base);
-  const impact = analyzeImpact(repo, mergeBase, diff, 12, targetTip);
+  const impact = analyzeImpact(repo, mergeBase, diff, 12, targetTip, eco);
   ctx.log(`Verifying against ${path} (base ${base} @ ${mergeBase.slice(0, 8)}${targetTip !== mergeBase ? `, target tip ${targetTip.slice(0, 8)}` : ""})`);
   ctx.log(`  context: ${tests.length} existing test file(s)${tests.length ? `: ${tests.slice(0, 10).map((t) => t.path).join(", ")}` : ""}`);
   if (impact.signals.length || impact.symbols.some((s) => s.dependents)) {
@@ -180,7 +191,7 @@ export async function verify(ctx: Ctx, opts: VerifyOptions): Promise<{ packet: P
   const head = repo.head();
   const { packet, usage } = await withProgress(ctx, "Verifying", () =>
     verifyChange(
-      { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests, impact },
+      { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests, impact, guidance: readGuidance(repo, "verification") },
       ctx.llm,
     ),
   );
@@ -188,14 +199,19 @@ export async function verify(ctx: Ctx, opts: VerifyOptions): Promise<{ packet: P
 
   if ((opts.suggestTests || opts.writeTests) && packet.criteria.some((c) => c.status !== "proven")) {
     const s = await withProgress(ctx, "Drafting tests for the unproven criteria", () =>
-      suggestMissingTests({ contract, packet, diff, existingTests: tests }, ctx.llm),
+      suggestMissingTests({ contract, packet, diff, existingTests: tests, guidance: readGuidance(repo, "tests") }, ctx.llm),
     );
     ctx.log(costLine(s.usage, packet.verifier.model, resolveBackend(ctx.llm)));
     if (s.tests.length) packet.suggestedTests = s.tests;
     if (s.manualChecks.length) packet.manualChecks = s.manualChecks;
-    if (opts.writeTests) for (const line of writeSuggestedTests(repo, s.tests)) ctx.log(line);
+    if (opts.writeTests) {
+      const { lines, written } = writeSuggestedTests(repo, s.tests);
+      for (const line of lines) ctx.log(line);
+      recordWrittenTests(repo, contract.id, s.tests, written); // `vouch learn` checks later whether the team kept them
+    }
   }
 
+  cachePacket(repo, packet); // for `vouch feedback <finding-id>` and outcome tracking
   ctx.out(opts.json ? JSON.stringify(packet, null, 2) : renderPacketMarkdown(packet, contract));
   if (opts.out) {
     const outPath = isAbsolute(opts.out) ? opts.out : resolve(ctx.cwd, opts.out);
@@ -271,8 +287,9 @@ export function check(ctx: Ctx, files: string[]): number {
 }
 
 /** Write drafted tests as new files inside the repo. Skips anything that exists or escapes the repo. */
-export function writeSuggestedTests(repo: LocalRepo, tests: { path: string; code: string }[]): string[] {
+export function writeSuggestedTests(repo: LocalRepo, tests: { path: string; code: string }[]): { lines: string[]; written: string[] } {
   const lines: string[] = [];
+  const written: string[] = [];
   for (const t of tests) {
     const abs = resolve(repo.root, t.path);
     if (!abs.startsWith(repo.root + "/")) {
@@ -283,9 +300,10 @@ export function writeSuggestedTests(repo: LocalRepo, tests: { path: string; code
       mkdirSync(dirname(abs), { recursive: true });
       writeFileSync(abs, t.code.endsWith("\n") ? t.code : `${t.code}\n`);
       lines.push(`  wrote ${t.path} (review it, run it, then commit it)`);
+      written.push(t.path);
     }
   }
-  return lines;
+  return { lines, written };
 }
 
 export interface RefineOptions {

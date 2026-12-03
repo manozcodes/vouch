@@ -9,7 +9,7 @@ A human gives the intent, any agent does the work, and Vouch proves the result s
 | Package | What it is |
 |---|---|
 | `packages/spec` | **Open standard.** Intent Contract + Proof Packet schemas (zod), contract file parser/serializer, deterministic scope check and verdict policy. |
-| `packages/core` | Contract drafter, interviewer, independent verifier, computed impact (blast radius), missing-test drafter, Proof Packet renderer. |
+| `packages/core` | Contract drafter, interviewer, independent verifier, ecosystem packs, computed impact (blast radius), repo profile, learning from signals, missing-test drafter, Proof Packet renderer. |
 | `packages/cli` | **Open.** `vouch` CLI (`init`, `new`, `verify`, `check`) and the GitHub Action's logic. Bundles to one file for `npx`. |
 | `action.yml` | **Open.** GitHub Action: verifies each PR and posts the Proof Packet as a comment and a check. |
 | `packages/backtest` | Backtests the verifier on merged open-source PRs: does Vouch flag the PRs that were later reverted? |
@@ -58,6 +58,41 @@ For your own local runs, add `--backend claude-code` (or set `VOUCH_BACKEND=clau
 Before verifying, Vouch computes the change's **impact** from the repository at the merge-base, with no model call. It finds the changed declarations and how many other shipped files reference them. It also records side-effect signals: package loading fields (`type`, `exports`, `main`…), removed exports, changed named literals such as `timeout: 30 → 60`, dependency and build changes, and sensitive paths. It also flags **merge duplicates**: imports or top-level declarations the change adds that the target branch's current tip already has in the same file. That happens when two PRs each pass on their own but break the build together. The verifier treats these as facts for its risk call, and the packet shows them under **Side-effect signals** and **Used elsewhere**.
 
 The interviewer always considers asking what existing behaviour must keep working. In the backtest, PRs were rolled back for side effects more often than for unmet criteria, which is also why the Proof Packet now leads with risk and what could break.
+
+## Any language, framework or stack
+
+The model-based steps (drafting contracts, the interview, verifying, drafting tests) work in any language. The deterministic checks get language knowledge from **ecosystem packs**: data, not code. That covers test files, imports, declarations, public API, manifests and the fields that change how a package loads. Built-in packs: JavaScript/TypeScript, Python, Go, Rust, Java, Kotlin, C#/.NET, Ruby, PHP, Swift, Dart/Flutter, Elixir, and infrastructure (Terraform, containers, CI). The pack is picked per file, so polyglot repositories get the right rules for each file.
+
+For anything else, add a pack as YAML in `.vouch/packs/`. A pack with a built-in's `id` replaces it:
+
+```yaml
+# .vouch/packs/zig.yml
+id: zig
+name: Zig
+extensions: [zig]
+tests: ["**/*_test.zig"]
+manifests: ["**/build.zig.zon"]
+topLevel: ['^pub fn (\w+)']
+```
+
+## Learning from your team
+
+Vouch learns per repository, only from evidence, and only with approval:
+
+```bash
+pnpm vouch feedback R2 dismiss "we ship behind feature flags"   # judge a finding from the last packet
+pnpm vouch feedback AC1 confirm                                  # ids: AC1 (criterion), R1 (risk), S1 (signal), T1 (drafted test)
+pnpm vouch learn                                                 # refresh the profile, propose conventions, ask to approve
+pnpm vouch learn --no-propose                                    # profile and signals only, no model call
+```
+
+It learns from four signals, recorded in `.vouch/signals.jsonl`:
+- reviewers confirming or dismissing findings;
+- edits people make to drafted contracts before committing them;
+- reverts of work done under a contract;
+- whether drafted tests were kept, edited or deleted.
+
+`vouch learn` writes `.vouch/profile.md` (the detected languages, frameworks, test layout and CI) and proposes changes to `.vouch/learned.md` (team conventions), showing the diff. Nothing takes effect until a person approves it. Without a terminal, the proposal is written to `learned.proposed.md` for review in a pull request. Approved conventions and the profile are added to every later prompt, each step getting only the conventions that apply to it. Commit `.vouch/`, except the gitignored `.cache/`, so the team and CI share what Vouch has learned.
 
 ## GitHub Action
 

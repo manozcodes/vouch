@@ -1,10 +1,11 @@
 import { isSupportFile, isTestFile } from "@vouchdev/spec";
+import { DEFAULT_ECOSYSTEMS, type Ecosystems } from "./ecosystems.ts";
 import type { GitReader } from "./git.ts";
 
 /**
  * Blast radius computed from the repository, not guessed by the model.
- * In the backtest, reverted PRs were mostly rolled back for side effects (packaging,
- * defaults, widely used behaviour), so these facts feed the verifier's risk call.
+ * Language-specific knowledge (what a declaration, import, manifest or public API looks like)
+ * comes from ecosystem packs, chosen per file, so the same checks work across stacks.
  */
 export interface Impact {
   /** Changed or removed declarations, and how many other files reference them. */
@@ -13,25 +14,14 @@ export interface Impact {
   signals: string[];
 }
 
-const CODE = /\.(c|m)?[jt]sx?$|\.(py|go|rs|java|kt|rb|swift|php|cs|scala)$/;
-const GENERIC = new Set(["default", "index", "main", "test", "tests", "init", "self", "this", "props", "data", "value", "options", "config", "result", "error", "true", "false", "null", "undefined", "async", "await", "return", "export", "import", "const", "function"]);
+const GENERIC = new Set([
+  "default", "index", "main", "test", "tests", "init", "self", "this", "props", "data", "value", "options", "config",
+  "result", "error", "true", "false", "null", "undefined", "async", "await", "return", "export", "import", "const",
+  "function", "string", "object", "public", "private", "static", "void", "super", "class", "setup", "build",
+]);
 
-const DECLARATIONS = [
-  /\bfunction\s*\*?\s*([A-Za-z_$][\w$]*)/,
-  /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*[:=]/,
-  /\b(?:class|interface|type|enum|struct|trait)\s+([A-Za-z_$][\w$]*)/,
-  /\bdef\s+([A-Za-z_]\w*)/,
-  /\bfunc\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)/,
-  /\bfn\s+([A-Za-z_]\w*)/,
-  /^\s*(?:public|private|protected|static|async|\s)*([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*(?::[^{]*)?\{\s*$/,
-];
-
-function declared(line: string): string | undefined {
-  for (const re of DECLARATIONS) {
-    const name = re.exec(line)?.[1];
-    if (name && name.length >= 4 && !GENERIC.has(name.toLowerCase())) return name;
-  }
-  return undefined;
+function meaningful(name: string | undefined): string | undefined {
+  return name && name.length >= 4 && !GENERIC.has(name.toLowerCase()) ? name : undefined;
 }
 
 interface FileDiff {
@@ -63,28 +53,24 @@ export function parseDiff(diff: string): FileDiff[] {
 }
 
 /** Declarations the change edits, removes, or sits inside, per shipped-code file. */
-export function changedSymbols(diff: string): { name: string; file: string; removed: boolean }[] {
+export function changedSymbols(diff: string, eco: Ecosystems = DEFAULT_ECOSYSTEMS): { name: string; file: string; removed: boolean }[] {
   const out = new Map<string, { name: string; file: string; removed: boolean }>();
   for (const f of parseDiff(diff)) {
-    if (!CODE.test(f.file) || isSupportFile(f.file)) continue;
-    const added = new Set(f.added.map(declared).filter(Boolean));
+    if (!eco.isCode(f.file) || isSupportFile(f.file)) continue;
+    const decl = (l: string) => meaningful(eco.declared(f.file, l));
+    const added = new Set(f.added.map(decl).filter(Boolean));
     for (const line of [...f.removed, ...f.scopes, ...f.added]) {
-      const name = declared(line);
+      const name = decl(line);
       if (!name || out.has(name)) continue;
-      const removed = f.removed.some((l) => declared(l) === name) && !added.has(name);
+      const removed = f.removed.some((l) => decl(l) === name) && !added.has(name);
       out.set(name, { name, file: f.file, removed });
     }
   }
   return [...out.values()];
 }
 
-const MANIFEST = /(^|\/)(package\.json|pyproject\.toml|setup\.(py|cfg)|Cargo\.toml|go\.mod|[^/]+\.gemspec|composer\.json|pom\.xml|build\.gradle(\.kts)?)$/;
-const LOCKFILE = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|Cargo\.lock|go\.sum|poetry\.lock|uv\.lock|Gemfile\.lock|composer\.lock)$/;
-const BUILD = /(^|\/)(tsconfig[^/]*\.json|(vite|vitest|rollup|webpack|esbuild|babel|jest|eslint)\.config\.[^/]+|\.babelrc|Dockerfile|docker-compose[^/]*\.ya?ml|Makefile)$|(^|\/)\.github\/workflows\//;
-const LOAD_FIELDS = /"(type|main|module|exports|imports|bin|engines|peerDependencies|types|typings|files|sideEffects)"\s*:/;
 const SENSITIVE_PATH = /(^|\/)(auth|security|payments?|billing|migrations?|crypto)(\/|[._-])/i;
-
-const LITERAL_ASSIGN = /\b([A-Za-z_$][\w$]*)\s*[:=]\s*(true|false|null|-?\d[\d_.]*|"[^"]*"|'[^']*')\s*[,;]?\s*$/;
+const LITERAL_ASSIGN = /\b([A-Za-z_$][\w$]*)\s*[:=]\s*(true|false|null|nil|None|True|False|-?\d[\d_.]*|"[^"]*"|'[^']*')\s*[,;]?\s*$/;
 
 /** Named values whose literal changed between a removed and an added line (`timeout: 30` → `timeout: 60`). */
 export function changedLiterals(removed: string[], added: string[]): { name: string; from: string; to: string }[] {
@@ -104,78 +90,70 @@ export function changedLiterals(removed: string[], added: string[]): { name: str
 }
 
 /** Deterministic side-effect signals from the diff alone. */
-export function impactSignals(diff: string): string[] {
+export function impactSignals(diff: string, eco: Ecosystems = DEFAULT_ECOSYSTEMS): string[] {
   const signals: string[] = [];
   for (const f of parseDiff(diff)) {
     // Manifests and configs inside tests, fixtures and examples don't ship.
     if (isTestFile(f.file) || isSupportFile(f.file)) continue;
     const changed = [...f.added, ...f.removed];
-    if (MANIFEST.test(f.file)) {
-      const fields = [...new Set(changed.map((l) => LOAD_FIELDS.exec(l)?.[1]).filter(Boolean))];
+    const kind = eco.kindOf(f.file);
+    if (kind === "manifest") {
+      const fields = [...new Set(changed.flatMap((l) => eco.loadFieldsIn(f.file, l)))];
       signals.push(
         fields.length
-          ? `${f.file}: changes how the package is loaded or resolved (${fields.join(", ")}), which affects every consumer`
+          ? `${f.file}: changes how the package is loaded, built or resolved (${fields.join(", ")}), which affects every consumer`
           : `${f.file}: package manifest changed (dependencies or metadata)`,
       );
-    } else if (LOCKFILE.test(f.file)) {
+    } else if (kind === "lockfile") {
       signals.push(`${f.file}: dependency versions changed`);
-    } else if (BUILD.test(f.file)) {
-      signals.push(`${f.file}: build, test or CI configuration changed`);
+    } else if (kind === "build") {
+      signals.push(`${f.file}: build, test, deploy or CI configuration changed`);
     }
     if (SENSITIVE_PATH.test(f.file)) signals.push(`${f.file}: touches a sensitive area (auth, payments, security, migrations)`);
-    if (CODE.test(f.file)) {
-      const removedExports = f.removed.filter((l) => /^\s*export\b/.test(l)).map(declared).filter(Boolean) as string[];
-      const keptExports = new Set(f.added.filter((l) => /^\s*export\b/.test(l)).map(declared));
-      const gone = removedExports.filter((n) => !keptExports.has(n));
-      if (gone.length) signals.push(`${f.file}: removes exported ${gone.join(", ")}`);
+    if (eco.isCode(f.file)) {
+      const name = (l: string) => eco.declared(f.file, l) ?? eco.topDeclared(f.file, l);
+      const removedPublic = f.removed.filter((l) => eco.isExported(f.file, l)).map(name).filter(Boolean) as string[];
+      const keptPublic = new Set(f.added.filter((l) => eco.isExported(f.file, l)).map(name));
+      const gone = [...new Set(removedPublic.filter((n) => !keptPublic.has(n)))];
+      if (gone.length) signals.push(`${f.file}: removes public ${gone.join(", ")}`);
       for (const c of changedLiterals(f.removed, f.added)) {
         signals.push(`${f.file}: changes ${c.name} from ${c.from} to ${c.to}`);
       }
-      if (/(^|\/)index\.[cm]?[jt]sx?$/.test(f.file) && changed.some((l) => /^\s*export\b/.test(l))) {
-        signals.push(`${f.file}: changes the public entry point's exports`);
+      if (eco.isEntryPoint(f.file) && changed.some((l) => eco.isExported(f.file, l))) {
+        signals.push(`${f.file}: changes the public entry point's API`);
       }
     }
   }
   return [...new Set(signals)];
 }
 
-// Column 0 only: module imports are never indented, while indented "import" lines are usually code
-// inside strings (e.g. fixtures in a schematics test), which must not count.
-const IMPORT_LINE = /^import\s+(?:type\s+)?(?:\{([^}]*)\}|([A-Za-z_$][\w$]*))(?:\s*,\s*\{([^}]*)\})?\s+from\b/;
-const TOP_DECLARATION = /^(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:async\s+)?(?:function\*?|class|const|let|var|interface|type|enum)\s+([A-Za-z_$][\w$]*)/;
-
-/** Local names an import line binds: `import { A, B as C } from` → A, C. */
-function importedNames(line: string): string[] {
-  const m = IMPORT_LINE.exec(line);
-  if (!m) return [];
-  const names = [m[2], ...[m[1], m[3]].flatMap((group) => (group ?? "").split(",").map((part) => part.trim().split(/\s+as\s+/).pop()))];
-  return names.map((n) => n?.replace(/^type\s+/, "").trim()).filter((n): n is string => !!n && /^[A-Za-z_$][\w$]*$/.test(n));
-}
-
 /**
  * Names the change adds that the target branch's tip already imports or declares in the same file.
  * Each PR can be fine on its own and still break the build once both land: another PR merged into
  * the target after this branch started added the same import or declaration (a semantic merge
- * conflict git doesn't report). `targetSha` is the target branch's current tip.
+ * conflict git doesn't report). Import patterns are anchored at column 0 in each pack, so
+ * indented "import" text inside string fixtures doesn't count.
  */
-export function duplicateAdditions(git: GitReader, targetSha: string, diff: string): string[] {
+export function duplicateAdditions(git: GitReader, targetSha: string, diff: string, eco: Ecosystems = DEFAULT_ECOSYSTEMS): string[] {
   const out: string[] = [];
   for (const f of parseDiff(diff)) {
-    if (!/\.(c|m)?[jt]sx?$/.test(f.file)) continue;
+    if (!eco.isCode(f.file)) continue;
     let target: string;
     try {
       target = git.show(targetSha, f.file);
     } catch {
       continue; // new file on this branch, or deleted on the target
     }
+    const imports = (l: string) => eco.importNames(f.file, l);
+    const top = (l: string) => eco.topDeclared(f.file, l);
     const targetLines = target.split("\n");
-    const removed = new Set(f.removed.flatMap((l) => [...importedNames(l), TOP_DECLARATION.exec(l)?.[1]].filter(Boolean)));
-    const targetImports = new Set(targetLines.flatMap(importedNames));
-    const targetDecls = new Set(targetLines.map((l) => TOP_DECLARATION.exec(l)?.[1]).filter(Boolean));
+    const removed = new Set(f.removed.flatMap((l) => [...imports(l), top(l)].filter(Boolean)));
+    const targetImports = new Set(targetLines.flatMap(imports));
+    const targetDecls = new Set(targetLines.map(top).filter(Boolean));
     const dupes = new Set<string>();
     for (const line of f.added) {
-      for (const n of importedNames(line)) if (targetImports.has(n) && !removed.has(n)) dupes.add(`imports ${n}`);
-      const d = TOP_DECLARATION.exec(line)?.[1];
+      for (const n of imports(line)) if (targetImports.has(n) && !removed.has(n)) dupes.add(`imports ${n}`);
+      const d = top(line);
       if (d && targetDecls.has(d) && !removed.has(d)) dupes.add(`declares ${d}`);
     }
     if (dupes.size) {
@@ -191,24 +169,31 @@ export function duplicateAdditions(git: GitReader, targetSha: string, diff: stri
  * With `targetSha` (the target branch's current tip, when it has moved past `sha`), also flags
  * additions that duplicate what has landed on the target since.
  */
-export function analyzeImpact(git: GitReader, sha: string, diff: string, maxSymbols = 12, targetSha?: string): Impact {
+export function analyzeImpact(
+  git: GitReader,
+  sha: string,
+  diff: string,
+  maxSymbols = 12,
+  targetSha?: string,
+  eco: Ecosystems = DEFAULT_ECOSYSTEMS,
+): Impact {
   const touched = new Set(parseDiff(diff).map((f) => f.file));
-  const symbols = changedSymbols(diff)
+  const symbols = changedSymbols(diff, eco)
     .slice(0, maxSymbols)
     .map((s) => {
       const files = git
         .runAllow1("grep", "-l", "-w", "-F", "-e", s.name, sha)
         .split("\n")
         .map((l) => l.slice(sha.length + 1))
-        .filter((p) => p && !touched.has(p) && CODE.test(p) && !isSupportFile(p));
+        .filter((p) => p && !touched.has(p) && eco.isCode(p) && !isSupportFile(p));
       return { name: s.name, file: s.file, dependents: files.length, sample: files.slice(0, 5), removed: s.removed };
     })
     .sort((a, b) => b.dependents - a.dependents);
-  const signals = impactSignals(diff);
+  const signals = impactSignals(diff, eco);
   // Duplicates against the base (the change re-adds what's there) and against the target's tip
   // (another change landed it meanwhile). On GitHub's PR merge checkout these are the same commit.
   for (const ref of new Set([sha, targetSha ?? sha])) {
-    for (const d of duplicateAdditions(git, ref, diff)) if (!signals.includes(d)) signals.push(d);
+    for (const d of duplicateAdditions(git, ref, diff, eco)) if (!signals.includes(d)) signals.push(d);
   }
   for (const s of symbols) if (s.removed && s.dependents) signals.push(`removes ${s.name} (${s.file}), still referenced by ${s.dependents} file(s)`);
   return { symbols: symbols.map(({ removed: _r, ...rest }) => rest), signals };

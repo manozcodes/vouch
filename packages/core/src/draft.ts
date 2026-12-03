@@ -28,6 +28,8 @@ export interface DraftInput {
   request: { title: string; body: string };
   /** Condensed directory map of the repository (see summarizeLayout), to ground scope globs. */
   repoLayout?: string[];
+  /** Repository profile and approved team conventions (see repoGuidance). */
+  guidance?: string;
   source?: z.infer<typeof ContractSource>;
 }
 
@@ -37,6 +39,7 @@ export async function draftContract(input: DraftInput, opts?: LlmOptions) {
     input.repoLayout?.length ? `Repository layout:\n${input.repoLayout.map((p) => `- ${p}`).join("\n")}` : "",
     `Request title: ${input.request.title}`,
     `Request body:\n${input.request.body.trim() || "(empty)"}`,
+    input.guidance ?? "",
   ]
     .filter(Boolean)
     .join("\n\n");

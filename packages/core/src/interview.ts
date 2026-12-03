@@ -26,7 +26,7 @@ Good questions resolve:
 Each question gets a one-line "why" and a suggested answer: your best guess, used if the human just presses enter. Keep questions short and answerable in one line.`;
 
 export async function interviewQuestions(
-  input: { repo: string; request: { title: string; body: string }; repoLayout?: string[] },
+  input: { repo: string; request: { title: string; body: string }; repoLayout?: string[]; guidance?: string },
   opts?: LlmOptions,
 ) {
   const user = [
@@ -34,6 +34,7 @@ export async function interviewQuestions(
     input.repoLayout?.length ? `Repository layout:\n${input.repoLayout.map((p) => `- ${p}`).join("\n")}` : "",
     `Request title: ${input.request.title}`,
     `Request body:\n${input.request.body.trim() || "(empty)"}`,
+    input.guidance ?? "",
   ]
     .filter(Boolean)
     .join("\n\n");
