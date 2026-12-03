@@ -170,6 +170,20 @@ describe("vouch new", () => {
     expect(h.log.join("\n")).toMatch(/2,000 in \/ 200 out tokens .* ~\$0\.012/);
   });
 
+  it("asks again for a description when the first answer is empty", async () => {
+    const { client, prompts } = fakeModel({ questions: [] }, draft);
+    const h = harness(root, client, ["", "Partial refunds", ""]);
+    expect(await main(["new"], h.ctxFor)).toBe(0);
+    expect(h.asked[0]).toMatch(/What should change\? One line, e\.g\./);
+    expect(h.asked[1]).toMatch(/is needed to draft a contract/);
+    expect(prompts[0]).toContain("Request title: Partial refunds");
+    expect(existsSync(join(root, ".vouch/intents/partial-refunds.md"))).toBe(true);
+
+    const gaveUp = harness(root, fakeModel().client, ["", "", ""]);
+    expect(await main(["new"], gaveUp.ctxFor)).toBe(2);
+    expect(gaveUp.log.join("\n")).toContain("No description given");
+  });
+
   it("skips the interview when no one can answer, and refuses to overwrite", async () => {
     const first = fakeModel(draft);
     expect(await main(["new", "--title", "Partial refunds"], harness(root, first.client).ctxFor)).toBe(0);
