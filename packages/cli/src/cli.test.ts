@@ -284,7 +284,7 @@ describe("vouch verify", () => {
 
     const md = h.out.join("\n");
     expect(md).toContain("✅ Vouched — Partial refunds");
-    expect(md).toContain("**Risk: medium** — touches money");
+    expect(md).toContain("**Risk: medium**\n- `R1` touches money");
     expect(md).toContain("- checkout totals");
     const packet = JSON.parse(readFileSync(join(root, "packet.json"), "utf8"));
     expect(packet.contractId).toBe("7-refunds");

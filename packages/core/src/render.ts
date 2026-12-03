@@ -13,9 +13,11 @@ export function renderPacketMarkdown(packet: ProofPacket, contract: IntentContra
     packet.summary,
     "",
     // Risk leads: in backtests, rollbacks came from side effects more often than from unmet criteria.
-    `**Risk: ${packet.risk.tier}**${packet.risk.reasons.length ? ` — ${packet.risk.reasons.map((r) => r.trim().replace(/[.;]+$/, "")).join("; ")}` : ""}`,
+    `**Risk: ${packet.risk.tier}**`,
+    // Finding ids (R1, S1, T1…) let reviewers confirm or dismiss one: `vouch feedback R2 dismiss "reason"`.
+    ...packet.risk.reasons.map((r, i) => `- \`R${i + 1}\` ${r.trim().replace(/[.;]+$/, "")}`),
     ...(packet.risk.blastRadius.length ? ["", "**Could break:**", ...packet.risk.blastRadius.map((b) => `- ${b}`)] : []),
-    ...(packet.risk.signals?.length ? ["", "**Side-effect signals** (computed):", ...packet.risk.signals.map((s) => `- ${s}`)] : []),
+    ...(packet.risk.signals?.length ? ["", "**Side-effect signals** (computed):", ...packet.risk.signals.map((s, i) => `- \`S${i + 1}\` ${s}`)] : []),
     ...(packet.risk.dependents?.length
       ? [
           "",
@@ -47,7 +49,7 @@ export function renderPacketMarkdown(packet: ProofPacket, contract: IntentContra
           `**Missing tests:** ${packet.suggestedTests.length} drafted for unproven criteria. They are not evidence until they run and pass.`,
           "",
           ...packet.suggestedTests.flatMap((t) => [
-            `<details><summary>${t.criterionIds.join(", ")} · <code>${t.path}</code> — ${t.note.replace(/</g, "&lt;")}</summary>`,
+            `<details><summary><code>T${packet.suggestedTests!.indexOf(t) + 1}</code> ${t.criterionIds.join(", ")} · <code>${t.path}</code> — ${t.note.replace(/</g, "&lt;")}</summary>`,
             "",
             "```" + (t.path.split(".").pop() ?? ""),
             t.code.trimEnd(),
@@ -70,4 +72,18 @@ export function renderPacketMarkdown(packet: ProofPacket, contract: IntentContra
     `<sub>Vouch ${packet.vouch} · contract \`${packet.contractId}\` · verifier ${packet.verifier.model}</sub>`,
   ];
   return lines.join("\n");
+}
+
+/** Look up a finding by the id shown in the packet: AC1 (criterion), R1 (risk), S1 (computed signal), T1 (drafted test). */
+export function findingById(packet: ProofPacket, id: string): { kind: "criterion" | "risk" | "signal" | "test"; text: string } | undefined {
+  const m = /^(AC\d+|[RST])(\d*)$/i.exec(id.trim());
+  if (!m) return undefined;
+  const crit = packet.criteria.find((c) => c.id.toLowerCase() === id.trim().toLowerCase());
+  if (crit) return { kind: "criterion", text: `${crit.id} (${crit.status}): ${crit.reasoning}` };
+  const n = Number(m[2]) - 1;
+  if (!(n >= 0)) return undefined;
+  const letter = m[1]!.toUpperCase();
+  const text =
+    letter === "R" ? packet.risk.reasons[n] : letter === "S" ? packet.risk.signals?.[n] : letter === "T" ? packet.suggestedTests?.[n]?.path : undefined;
+  return text === undefined ? undefined : { kind: letter === "R" ? "risk" : letter === "S" ? "signal" : "test", text };
 }

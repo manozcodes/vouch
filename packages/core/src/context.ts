@@ -1,4 +1,5 @@
 import { isTestFile, type IntentContract } from "@vouchdev/spec";
+import { DEFAULT_ECOSYSTEMS, type Ecosystems } from "./ecosystems.ts";
 
 /** An existing test file from the base commit, shown to the verifier as context. */
 export interface ExistingTest {
@@ -9,11 +10,9 @@ export interface ExistingTest {
   truncated: boolean;
 }
 
-/** A test source file proper: not a snapshot, fixture, config or package manifest that merely lives under test/. */
-const TEST_SOURCE = /([._-](test|spec)\.[cm]?[jt]sx?$)|(__tests__\/[^/]+\.[cm]?[jt]sx?$)|(_test\.(go|py|rs)$)|((^|\/)test_[^/]+\.py$)/i;
-const NOT_SOURCE = /(^|\/)(fixtures?|__fixtures__|__snapshots__|__mocks__|node_modules)\//i;
-export function isTestSource(path: string): boolean {
-  return TEST_SOURCE.test(path) && !NOT_SOURCE.test(path);
+/** A test source file proper (per its language's ecosystem pack), not a fixture or snapshot under test/. */
+export function isTestSource(path: string, eco: Ecosystems = DEFAULT_ECOSYSTEMS): boolean {
+  return eco.isTestSource(path);
 }
 
 const GENERIC = new Set(["test", "tests", "spec", "index", "main", "utils", "util", "types", "type", "common", "shared", "helpers", "constants", "config"]);
@@ -66,10 +65,11 @@ export function selectExistingTests(input: {
   totalTests?: number;
   maxTermShare?: number;
   maxFileBytes?: number;
+  eco?: Ecosystems;
 }): ExistingTest[] {
   const maxFile = input.maxFileBytes ?? 8 * 1024;
   const touched = new Set(input.changedFiles);
-  const candidates = input.matches.filter((m) => isTestSource(m.path) && !touched.has(m.path));
+  const candidates = input.matches.filter((m) => isTestSource(m.path, input.eco) && !touched.has(m.path));
   const total = Math.max(input.totalTests ?? candidates.length, 1);
   const df = new Map<string, number>();
   for (const m of candidates) for (const t of m.matched) df.set(t, (df.get(t) ?? 0) + 1);

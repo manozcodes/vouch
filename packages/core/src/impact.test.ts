@@ -33,9 +33,9 @@ describe("impactSignals", () => {
       fileDiff("src/auth/session.ts", "+const x = 1;") +
       fileDiff("pnpm-lock.yaml", "+  foo: 1.2.3");
     expect(impactSignals(diff)).toEqual([
-      "packages/lib/package.json: changes how the package is loaded or resolved (main, type), which affects every consumer",
-      "src/index.ts: removes exported oldName",
-      "src/index.ts: changes the public entry point's exports",
+      "packages/lib/package.json: changes how the package is loaded, built or resolved (main, type), which affects every consumer",
+      "src/index.ts: removes public oldName",
+      "src/index.ts: changes the public entry point's API",
       "src/config.ts: changes timeout from 30 to 60",
       "src/auth/session.ts: touches a sensitive area (auth, payments, security, migrations)",
       "pnpm-lock.yaml: dependency versions changed",

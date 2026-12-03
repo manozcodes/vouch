@@ -62,6 +62,8 @@ export interface VerifyInput {
   subject: ProofPacket["subject"];
   /** Related tests that already existed before the change (see selectExistingTests). */
   existingTests?: ExistingTest[];
+  /** Repository profile and approved team conventions (see repoGuidance). */
+  guidance?: string;
   /** Computed blast radius (see analyzeImpact). */
   impact?: Impact;
 }
@@ -74,6 +76,7 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
     `## Changed files (${changedFiles.length}; ${testFiles.length} look like tests)\n${changedFiles.map((f) => `- ${f}${isTestFile(f) ? "  [test]" : ""}`).join("\n")}`,
     `## Diff\n\n\`\`\`diff\n${input.diff}\n\`\`\``,
     ...(input.impact ? [renderImpactForPrompt(input.impact)] : []),
+    ...(input.guidance ? [input.guidance] : []),
     ...(input.existingTests?.length
       ? [
           `## Existing tests at the base commit (${input.existingTests.length}; NOT part of this change, they passed before it)\n\n` +

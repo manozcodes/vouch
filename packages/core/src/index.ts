@@ -11,3 +11,6 @@ export * from "./claude-code.ts";
 export * from "./impact.ts";
 export * from "./suggest.ts";
 export * from "./refine.ts";
+export * from "./ecosystems.ts";
+export * from "./profile.ts";
+export * from "./learning.ts";
