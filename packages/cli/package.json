@@ -1,0 +1,19 @@
+{
+  "name": "@vouchdev/cli",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Vouch CLI: turn intent into an Intent Contract, then verify a change against it.",
+  "bin": {
+    "vouch": "./src/bin.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@vouchdev/core": "workspace:^",
+    "@vouchdev/spec": "workspace:^"
+  },
+  "devDependencies": {
+    "@anthropic-ai/sdk": "^1.16.0"
+  }
+}
