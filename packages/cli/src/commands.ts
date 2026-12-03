@@ -1,0 +1,227 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import {
+  draftContract,
+  findExistingTests,
+  interviewQuestions,
+  renderPacketMarkdown,
+  verifyChange,
+  withClarifications,
+} from "@vouchdev/core";
+import {
+  ContractParseError,
+  parseContract,
+  serializeContract,
+  unmatchedScopeGlobs,
+  type IntentContract,
+  type ProofPacket,
+} from "@vouchdev/spec";
+import { costLine, type Ctx } from "./context.ts";
+import { fetchIssue, slugify, type Request } from "./issue.ts";
+import { INTENTS_DIR, LocalRepo, VOUCH_DIR } from "./repo.ts";
+
+const VOUCH_README = `# .vouch
+
+Intent Contracts for this repository, one per piece of work, in \`intents/\`.
+
+A contract says what must be true when the work is done: the intent, acceptance
+criteria, where the change may land, and how risky it is. Any agent can do the work;
+Vouch's independent verifier then checks the change against the contract.
+
+- \`vouch new --issue 142\` drafts a contract from an issue, asking a few questions first
+- \`vouch verify\` checks your branch against its contract and prints a Proof Packet
+- \`vouch check\` validates every contract file (free, no model calls)
+`;
+
+/** `vouch init`: create .vouch/intents. Idempotent. */
+export function init(ctx: Ctx): void {
+  const repo = new LocalRepo(ctx.cwd);
+  mkdirSync(repo.path(INTENTS_DIR), { recursive: true });
+  const readme = repo.path(VOUCH_DIR, "README.md");
+  if (!existsSync(readme)) writeFileSync(readme, VOUCH_README);
+  ctx.log(`Ready: ${INTENTS_DIR}/. Next: vouch new --issue <number>, or vouch new --title "..."`);
+}
+
+export interface NewOptions {
+  issue?: string;
+  title?: string;
+  body?: string;
+  id?: string;
+  interview: boolean;
+  dryRun: boolean;
+  force: boolean;
+}
+
+/** `vouch new`: request → (interview) → drafted Intent Contract file. Returns the written path, if any. */
+export async function newIntent(ctx: Ctx, opts: NewOptions): Promise<{ contract: IntentContract; path?: string }> {
+  const repo = new LocalRepo(ctx.cwd);
+  const request = await readRequest(ctx, opts);
+  const slug = repo.slug();
+  const layout = repo.layout();
+  let usage = { inputTokens: 0, outputTokens: 0 };
+  let model = "";
+  const add = (u: { inputTokens: number; outputTokens: number }) => {
+    usage = { inputTokens: usage.inputTokens + u.inputTokens, outputTokens: usage.outputTokens + u.outputTokens };
+  };
+
+  let body = request.body;
+  if (opts.interview && ctx.ask) {
+    ctx.log("Reading the request…");
+    const iv = await interviewQuestions({ repo: slug, request, repoLayout: layout }, ctx.llm);
+    add(iv.usage);
+    if (iv.questions.length) {
+      ctx.log(`\n${iv.questions.length} question(s). Press enter to accept the suggested answer.\n`);
+      const qa: { question: string; answer: string }[] = [];
+      for (const [i, q] of iv.questions.entries()) {
+        const answer = await ctx.ask(`${i + 1}. ${q.question}\n   (${q.why})`, q.suggestedAnswer);
+        qa.push({ question: q.question, answer });
+      }
+      body = withClarifications(body, qa);
+    } else {
+      ctx.log("The request is clear; no questions.");
+    }
+  }
+
+  ctx.log("Drafting the contract…");
+  const id = opts.id ?? (request.number ? `${request.number}-${slugify(request.title, 4)}` : slugify(request.title));
+  const drafted = await draftContract(
+    {
+      id,
+      repo: slug,
+      request: { title: request.title, body },
+      repoLayout: layout,
+      ...(request.number ? { source: { kind: "github-issue" as const, ref: `${slug}#${request.number}` } } : {}),
+    },
+    ctx.llm,
+  );
+  add(drafted.usage);
+  model = drafted.model;
+  const text = serializeContract(drafted.contract);
+  ctx.log(costLine(usage, model));
+
+  if (opts.dryRun) {
+    ctx.out(text);
+    return { contract: drafted.contract };
+  }
+  const path = repo.path(INTENTS_DIR, `${id}.md`);
+  if (existsSync(path) && !opts.force) {
+    throw new Error(`${INTENTS_DIR}/${id}.md already exists; pass --force to overwrite or --id to pick another name`);
+  }
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+  ctx.out(text);
+  ctx.log(`\nWrote ${INTENTS_DIR}/${id}.md. Review it, edit anything that's wrong, and commit it with the work.`);
+  return { contract: drafted.contract, path };
+}
+
+async function readRequest(ctx: Ctx, opts: NewOptions): Promise<Request> {
+  if (opts.issue) return fetchIssue(opts.issue, ctx.cwd);
+  if (opts.title) return { title: opts.title, body: opts.body ?? "" };
+  if (!ctx.ask) throw new Error("Pass --issue <number> or --title \"...\" (no terminal to ask in)");
+  const title = await ctx.ask("What should change? (one line)", "");
+  if (!title.trim()) throw new Error("A title is required");
+  const body = await ctx.ask("Any detail: why, constraints, examples? (one line, optional)", "");
+  return { title: title.trim(), body };
+}
+
+export type FailOn = "attention" | "fail" | "never";
+
+export interface VerifyOptions {
+  contract?: string;
+  base?: string;
+  testContextKb: number;
+  json: boolean;
+  out?: string;
+  failOn: FailOn;
+}
+
+/** `vouch verify`: check the branch's change against its contract. Returns the packet and the exit code. */
+export async function verify(ctx: Ctx, opts: VerifyOptions): Promise<{ packet: ProofPacket; exitCode: number }> {
+  const repo = new LocalRepo(ctx.cwd);
+  const { contract, path } = pickContract(repo, opts.contract);
+  const base = opts.base ?? repo.defaultBase();
+  const { mergeBase, diff } = repo.changeSince(base);
+  if (!diff.trim()) throw new Error(`No changes since ${base} (merge-base ${mergeBase.slice(0, 8)}) to verify`);
+
+  const { tests } = findExistingTests(repo, mergeBase, contract, diff, opts.testContextKb);
+  ctx.log(`Verifying against ${path} (base ${base} @ ${mergeBase.slice(0, 8)}, ${tests.length} existing test file(s) as context)…`);
+  const head = repo.head();
+  const { packet, usage } = await verifyChange(
+    { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests },
+    ctx.llm,
+  );
+  ctx.log(costLine(usage, packet.verifier.model));
+
+  ctx.out(opts.json ? JSON.stringify(packet, null, 2) : renderPacketMarkdown(packet, contract));
+  if (opts.out) {
+    const outPath = isAbsolute(opts.out) ? opts.out : resolve(ctx.cwd, opts.out);
+    mkdirSync(dirname(outPath), { recursive: true });
+    writeFileSync(outPath, `${JSON.stringify(packet, null, 2)}\n`);
+  }
+  const tripped =
+    (opts.failOn === "fail" && packet.verdict === "fail") ||
+    (opts.failOn === "attention" && packet.verdict !== "pass");
+  return { packet, exitCode: tripped ? 1 : 0 };
+}
+
+/** The contract to verify: explicit path or id, else the only one, else the one named in the branch. */
+export function pickContract(repo: LocalRepo, ref?: string): { contract: IntentContract; path: string } {
+  const all = repo.contracts();
+  let path: string | undefined;
+  if (ref) {
+    const candidates = [ref, join(INTENTS_DIR, ref), join(INTENTS_DIR, `${ref}.md`)];
+    path = candidates.find((c) => existsSync(isAbsolute(c) ? c : repo.path(c)));
+    if (!path) throw new Error(`No contract "${ref}" (looked in ${INTENTS_DIR}/)`);
+  } else if (all.length === 1) {
+    path = all[0];
+  } else if (all.length === 0) {
+    throw new Error(`No contracts in ${INTENTS_DIR}/. Create one with: vouch new`);
+  } else {
+    const branch = repo.branch() ?? "";
+    const named = all.filter((p) => {
+      const id = p.split("/").pop()!.replace(/\.md$/, "");
+      const num = /^(\d+)-/.exec(id)?.[1];
+      return branch.includes(id) || (num !== undefined && new RegExp(`(^|\\D)${num}(\\D|$)`).test(branch));
+    });
+    if (named.length !== 1) {
+      throw new Error(`Several contracts; name one: vouch verify <id>\n${all.map((p) => `  ${p}`).join("\n")}`);
+    }
+    path = named[0];
+  }
+  const abs = isAbsolute(path!) ? path! : repo.path(path!);
+  return { contract: parseContract(readFileSync(abs, "utf8")), path: path! };
+}
+
+/** `vouch check`: validate contract files without any model calls. Returns the number of invalid files. */
+export function check(ctx: Ctx, files: string[]): number {
+  const repo = new LocalRepo(ctx.cwd);
+  const targets = files.length ? files.map((f) => (isAbsolute(f) ? f : resolve(ctx.cwd, f))) : repo.contracts().map((p) => repo.path(p));
+  if (!targets.length) {
+    ctx.log(`No contracts in ${INTENTS_DIR}/`);
+    return 0;
+  }
+  let bad = 0;
+  let tracked: string[] | null;
+  try {
+    tracked = repo.trackedFiles();
+  } catch (e) {
+    tracked = null; // warnings are best-effort; never let them break validation
+    ctx.log(`(skipping scope warnings: ${(e as Error).message})`);
+  }
+  for (const file of targets) {
+    const shown = file.startsWith(repo.root) ? file.slice(repo.root.length + 1) : file;
+    try {
+      const c = parseContract(readFileSync(file, "utf8"));
+      ctx.out(`ok    ${shown}  (${c.criteria.length} criteria, risk ${c.risk})`);
+      // Warnings only: a glob may point at a folder the work will create.
+      for (const u of tracked ? unmatchedScopeGlobs(c, tracked) : []) {
+        ctx.out(`warn  ${shown}  scope.${u.list} "${u.glob}" matches no tracked file`);
+      }
+    } catch (e) {
+      bad++;
+      const msg = e instanceof ContractParseError ? e.message : (e as Error).message;
+      ctx.out(`error ${shown}\n      ${msg.replace(/\n/g, "\n      ")}`);
+    }
+  }
+  return bad;
+}

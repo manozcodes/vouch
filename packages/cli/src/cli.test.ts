@@ -1,0 +1,251 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import type Anthropic from "@anthropic-ai/sdk";
+import { beforeEach, describe, expect, it } from "vitest";
+import { main } from "./cli.ts";
+import type { Ctx } from "./context.ts";
+
+const GIT_ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: "t",
+  GIT_AUTHOR_EMAIL: "t@example.com",
+  GIT_COMMITTER_NAME: "t",
+  GIT_COMMITTER_EMAIL: "t@example.com",
+};
+const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: GIT_ENV, encoding: "utf8" });
+const write = (root: string, path: string, text: string) => {
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), text);
+};
+
+const CONTRACT = `---
+vouch: "0.1"
+id: 7-refunds
+title: Partial refunds
+intent: Agents can refund single items.
+risk: medium
+scope:
+  allow:
+    - src/billing/**
+  deny: []
+limits: {}
+criteria:
+  - id: AC1
+    text: Refunding one item returns its price.
+---
+
+Context.
+`;
+
+/** Model stand-in: answers calls in order and records each request's user message. */
+function fakeModel(...outputs: unknown[]) {
+  const prompts: string[] = [];
+  const client = {
+    beta: {
+      messages: {
+        parse: async (req: { messages: { content: string }[] }) => {
+          prompts.push(req.messages[0]!.content);
+          const parsed = outputs.shift();
+          if (parsed === undefined) throw new Error("unexpected model call");
+          return {
+            model: "claude-opus-5-5",
+            stop_reason: "end_turn",
+            stop_details: null,
+            parsed_output: parsed,
+            usage: { input_tokens: 1000, output_tokens: 100 },
+          };
+        },
+      },
+    },
+  } as unknown as Anthropic;
+  return { client, prompts };
+}
+
+function harness(cwd: string, client: Anthropic, answers?: string[]) {
+  const out: string[] = [];
+  const log: string[] = [];
+  const asked: string[] = [];
+  const ctxFor = (): Ctx => ({
+    cwd,
+    llm: { client },
+    out: (t) => out.push(t),
+    log: (t) => log.push(t),
+    ask: answers
+      ? async (q, fallback) => {
+          asked.push(q);
+          return answers.shift() || fallback;
+        }
+      : null,
+  });
+  return { ctxFor, out, log, asked };
+}
+
+let root: string;
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "vouch-cli-"));
+  git(root, "init", "-q", "-b", "main");
+  write(root, "src/billing/refund.ts", "export const refund = () => 0;\n");
+  write(root, "test/billing/refund.test.ts", "import { refund } from '../../src/billing/refund';\nit('refunds', () => refund());\n");
+  write(root, "README.md", "shop\n");
+  git(root, "add", ".");
+  git(root, "commit", "-q", "-m", "init");
+});
+
+describe("vouch init and check", () => {
+  it("creates .vouch/intents and validates contracts without model calls", async () => {
+    const { client } = fakeModel();
+    const h = harness(root, client);
+    expect(await main(["init"], h.ctxFor)).toBe(0);
+    expect(existsSync(join(root, ".vouch/intents"))).toBe(true);
+
+    write(root, ".vouch/intents/7-refunds.md", CONTRACT);
+    write(root, ".vouch/intents/8-broken.md", CONTRACT.replace("risk: medium", "risk: spicy"));
+    expect(await main(["check"], h.ctxFor)).toBe(1);
+    expect(h.out.join("\n")).toMatch(/ok {4}\.vouch\/intents\/7-refunds\.md {2}\(1 criteria, risk medium\)/);
+    expect(h.out.join("\n")).toContain("error .vouch/intents/8-broken.md");
+    expect(h.out.join("\n")).toMatch(/risk: Invalid option/);
+  });
+});
+
+describe("vouch check scope warnings", () => {
+  it("warns about scope globs that match no tracked file, without changing the exit code", async () => {
+    const model = fakeModel();
+    const h = harness(root, model.client);
+    write(root, ".vouch/intents/7-refunds.md", CONTRACT.replace("    - src/billing/**", "    - src/billing/**\n    - test/e2e/**").replace("  deny: []", "  deny:\n    - infra/**\n    - README.md"));
+    expect(await main(["check"], h.ctxFor)).toBe(0);
+    const out = h.out.join("\n");
+    expect(out).toContain('warn  .vouch/intents/7-refunds.md  scope.allow "test/e2e/**" matches no tracked file');
+    expect(out).toContain('warn  .vouch/intents/7-refunds.md  scope.deny "infra/**" matches no tracked file');
+    expect(out).not.toContain('"src/billing/**"');
+    expect(out).not.toContain('"README.md"');
+
+    write(root, ".vouch/intents/8-broken.md", CONTRACT.replace("risk: medium", "risk: spicy"));
+    expect(await main(["check"], h.ctxFor)).toBe(1);
+    expect(model.prompts).toHaveLength(0); // check never calls the model
+  });
+
+  it("resolves globs against the repo root when run from a subfolder", async () => {
+    const h = harness(join(root, "src/billing"), fakeModel().client);
+    write(root, ".vouch/intents/7-refunds.md", CONTRACT);
+    expect(await main(["check"], h.ctxFor)).toBe(0);
+    expect(h.out.join("\n")).not.toContain("warn");
+  });
+});
+
+describe("vouch new", () => {
+  const draft = {
+    title: "Partial refunds",
+    intent: "Agents can refund single items.",
+    risk: "medium",
+    riskReason: "billing",
+    scopeAllow: ["src/billing/**"],
+    criteria: ["Refunding one item returns its price.", "Full refunds keep working."],
+    context: "From the request.",
+  };
+
+  it("asks the interview questions, folds answers into the draft, and writes the contract", async () => {
+    const { client, prompts } = fakeModel(
+      {
+        questions: [
+          { question: "Can a refund exceed the item price?", why: "edge case", suggestedAnswer: "No" },
+          { question: "What must keep working?", why: "side effects", suggestedAnswer: "Full refunds" },
+        ],
+      },
+      draft,
+    );
+    const h = harness(root, client, ["Never", ""]);
+    expect(await main(["new", "--title", "Partial refunds", "--body", "Support wants it"], h.ctxFor)).toBe(0);
+
+    expect(h.asked).toHaveLength(2);
+    expect(prompts[1]).toContain("## Clarifications from the requester");
+    expect(prompts[1]).toContain("A: Never");
+    expect(prompts[1]).toContain("A: Full refunds"); // empty answer took the suggestion
+    expect(prompts[1]).toContain("- src/"); // layout from the local checkout
+
+    const file = readFileSync(join(root, ".vouch/intents/partial-refunds.md"), "utf8");
+    expect(file).toContain("id: partial-refunds");
+    expect(file).toContain("text: Full refunds keep working.");
+    expect(h.log.join("\n")).toMatch(/2,000 in \/ 200 out tokens .* ~\$0\.012/);
+  });
+
+  it("skips the interview when no one can answer, and refuses to overwrite", async () => {
+    const first = fakeModel(draft);
+    expect(await main(["new", "--title", "Partial refunds"], harness(root, first.client).ctxFor)).toBe(0);
+    expect(first.prompts).toHaveLength(1); // draft only
+
+    const second = harness(root, fakeModel(draft).client);
+    expect(await main(["new", "--title", "Partial refunds"], second.ctxFor)).toBe(2);
+    expect(second.log.join("\n")).toContain("already exists; pass --force");
+  });
+});
+
+describe("vouch verify", () => {
+  const verdict = (status: "proven" | "unproven", tier = "medium") => ({
+    criteria: [{ id: "AC1", status, evidence: [], reasoning: "r" }],
+    risk: { tier, blastRadius: ["checkout totals"], reasons: ["touches money"] },
+    summary: "Adds item refunds.",
+  });
+
+  beforeEach(() => {
+    write(root, ".vouch/intents/7-refunds.md", CONTRACT);
+    git(root, "add", ".");
+    git(root, "commit", "-q", "-m", "contract");
+    git(root, "checkout", "-q", "-b", "feat/7-refunds");
+    write(root, "src/billing/refund.ts", "export const refund = (n = 1) => n;\n"); // uncommitted edit
+    write(root, "src/billing/items.ts", "export const items = [];\n"); // untracked new file
+    write(root, ".vouch/intents/7-refunds.md", `${CONTRACT}\nEdited.\n`); // must not count as the change
+  });
+
+  it("verifies uncommitted and untracked work, with existing tests from the merge-base", async () => {
+    const { client, prompts } = fakeModel(verdict("proven"));
+    const h = harness(root, client);
+    expect(await main(["verify", "--out", "packet.json"], h.ctxFor)).toBe(0);
+
+    expect(prompts[0]).toContain("diff --git a/src/billing/refund.ts");
+    expect(prompts[0]).toContain("src/billing/items.ts");
+    expect(prompts[0]).not.toContain("diff --git a/.vouch");
+    expect(prompts[0]).toContain("### test/billing/refund.test.ts"); // existing test as context
+
+    const md = h.out.join("\n");
+    expect(md).toContain("✅ Vouched — Partial refunds");
+    expect(md).toContain("**Risk: medium** — touches money");
+    expect(md).toContain("- checkout totals");
+    const packet = JSON.parse(readFileSync(join(root, "packet.json"), "utf8"));
+    expect(packet.contractId).toBe("7-refunds");
+    expect(packet.subject.headSha).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it("maps the verdict to an exit code with --fail-on", async () => {
+    const run = async (failOn: string, out: unknown) => main(["verify", "--fail-on", failOn], harness(root, fakeModel(out).client).ctxFor);
+    expect(await run("attention", verdict("unproven"))).toBe(1);
+    expect(await run("fail", verdict("unproven"))).toBe(0); // attention only
+    expect(await run("fail", verdict("unproven", "high"))).toBe(1);
+    expect(await run("never", verdict("unproven", "high"))).toBe(0);
+  });
+
+  it("picks the contract named in the branch when there are several", async () => {
+    write(root, ".vouch/intents/9-other.md", CONTRACT.replace("id: 7-refunds", "id: 9-other"));
+    const { client } = fakeModel(verdict("proven"));
+    const h = harness(root, client);
+    expect(await main(["verify", "--json"], h.ctxFor)).toBe(0);
+    expect(JSON.parse(h.out[0]!).contractId).toBe("7-refunds");
+  });
+
+  it("verifies the whole change when started from a subfolder", async () => {
+    mkdirSync(join(root, "docs"), { recursive: true });
+    const { client, prompts } = fakeModel(verdict("proven"));
+    expect(await main(["verify"], harness(join(root, "docs"), client).ctxFor)).toBe(0);
+    expect(prompts[0]).toContain("diff --git a/src/billing/refund.ts");
+    expect(prompts[0]).toContain("src/billing/items.ts");
+  });
+
+  it("reports when there is nothing to verify", async () => {
+    git(root, "checkout", "-q", "--", ".");
+    git(root, "clean", "-q", "-fd", "src");
+    const h = harness(root, fakeModel().client);
+    expect(await main(["verify"], h.ctxFor)).toBe(2);
+    expect(h.log.join("\n")).toContain("No changes since main");
+  });
+});

@@ -1,0 +1,13 @@
+{
+  "name": "@vouchdev/backtest",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@vouchdev/core": "workspace:^",
+    "@vouchdev/spec": "workspace:^"
+  }
+}

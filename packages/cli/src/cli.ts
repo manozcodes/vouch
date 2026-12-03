@@ -1,0 +1,103 @@
+import { parseArgs } from "node:util";
+import type { Effort } from "@vouchdev/core";
+import { check, init, newIntent, verify, type FailOn } from "./commands.ts";
+import { defaultCtx, type Ctx } from "./context.ts";
+
+export const USAGE = `vouch: give the intent, let any agent do the work, prove the result.
+
+Usage:
+  vouch init                         create .vouch/intents/
+  vouch new [--issue 142]            draft an Intent Contract (asks a few questions first)
+            [--title "..."] [--body "..."] [--id name] [--no-interview] [--dry-run] [--force]
+  vouch verify [contract]            verify this branch's change against its contract
+            [--base main] [--json] [--out packet.json] [--fail-on fail|attention|never]
+            [--test-context-kb 24]
+  vouch check [files...]             validate contract files (no model calls)
+
+Model options (new, verify): --model ID (default claude-opus-5-5 or VOUCH_MODEL), --effort low|medium|high
+Auth: ANTHROPIC_API_KEY or an 'ant auth login' profile. --issue uses the gh CLI.
+
+Exit codes: 0 ok, 1 the verdict tripped --fail-on (default: fail) or a contract is invalid, 2 error.`;
+
+/** Runs one CLI invocation and returns its exit code. `ctxFor` lets tests inject IO and a fake model client. */
+export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = defaultCtx): Promise<number> {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: {
+        issue: { type: "string" },
+        title: { type: "string" },
+        body: { type: "string" },
+        id: { type: "string" },
+        "no-interview": { type: "boolean", default: false },
+        "dry-run": { type: "boolean", default: false },
+        force: { type: "boolean", default: false },
+        base: { type: "string" },
+        json: { type: "boolean", default: false },
+        out: { type: "string" },
+        "fail-on": { type: "string", default: "fail" },
+        "test-context-kb": { type: "string", default: "24" },
+        model: { type: "string" },
+        effort: { type: "string" },
+        cwd: { type: "string" },
+        help: { type: "boolean", short: "h" },
+      },
+    });
+  } catch (e) {
+    process.stderr.write(`${(e as Error).message}\n\n${USAGE}\n`);
+    return 2;
+  }
+  const { positionals, values } = parsed;
+  const [cmd, ...rest] = positionals;
+  const ctx = ctxFor({
+    ...(values.model ? { model: values.model } : {}),
+    ...(values.effort ? { effort: values.effort as Effort } : {}),
+  });
+  if (values.cwd) ctx.cwd = values.cwd;
+  if (values.help || !cmd) {
+    ctx.out(USAGE);
+    return values.help ? 0 : 2;
+  }
+
+  try {
+    switch (cmd) {
+      case "init":
+        init(ctx);
+        return 0;
+      case "new":
+        await newIntent(ctx, {
+          ...(values.issue ? { issue: values.issue } : {}),
+          ...(values.title ? { title: values.title } : {}),
+          ...(values.body ? { body: values.body } : {}),
+          ...(values.id ? { id: values.id } : {}),
+          interview: !values["no-interview"],
+          dryRun: values["dry-run"],
+          force: values.force,
+        });
+        return 0;
+      case "verify": {
+        const failOn = values["fail-on"] as FailOn;
+        if (!["fail", "attention", "never"].includes(failOn)) throw new Error("--fail-on must be fail, attention or never");
+        const { exitCode } = await verify(ctx, {
+          ...(rest[0] ? { contract: rest[0] } : {}),
+          ...(values.base ? { base: values.base } : {}),
+          ...(values.out ? { out: values.out } : {}),
+          testContextKb: Number(values["test-context-kb"]),
+          json: values.json,
+          failOn,
+        });
+        return exitCode;
+      }
+      case "check":
+        return check(ctx, rest) ? 1 : 0;
+      default:
+        ctx.log(`Unknown command "${cmd}"\n\n${USAGE}`);
+        return 2;
+    }
+  } catch (e) {
+    ctx.log(`error: ${(e as Error).message}`);
+    return 2;
+  }
+}

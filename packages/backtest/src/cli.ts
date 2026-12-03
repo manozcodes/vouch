@@ -1,0 +1,91 @@
+import { parseArgs } from "node:util";
+import { collect } from "./collect.ts";
+import { previewContext, reverdict, run } from "./run.ts";
+import { score } from "./score.ts";
+
+const USAGE = `Usage:
+  pnpm backtest collect <owner/repo> [--n 15] [--held-per-reverted 1] [--match-days 60] [--max-diff-kb 120] [--min-age-days 30] [--require-issue]
+  pnpm backtest run     <owner/repo> [--concurrency 3] [--limit N] [--prs 12,34] [--test-context-kb 24] [--reverify] [--model ID] [--effort high]
+  pnpm backtest context <owner/repo> [--prs 12,34] [--test-context-kb 24]   (preview the existing tests the verifier would see; no credits)
+  pnpm backtest reverdict <owner/repo>   (re-apply scope + verdict rules offline; no API calls)
+  pnpm backtest score   <owner/repo>
+
+Env: GITHUB_TOKEN or a \`gh auth login\` session (recommended), ANTHROPIC_API_KEY (or an \`ant auth login\` profile), VOUCH_MODEL.
+Data is written to backtest-data/<owner>__<repo>/.`;
+
+const { positionals, values } = parseArgs({
+  allowPositionals: true,
+  options: {
+    n: { type: "string", default: "15" },
+    "held-per-reverted": { type: "string", default: "1" },
+    "match-days": { type: "string", default: "60" },
+    "max-diff-kb": { type: "string", default: "120" },
+    "min-age-days": { type: "string", default: "30" },
+    "require-issue": { type: "boolean", default: false },
+    concurrency: { type: "string", default: "3" },
+    limit: { type: "string" },
+    prs: { type: "string" },
+    "test-context-kb": { type: "string", default: "24" },
+    reverify: { type: "boolean", default: false },
+    model: { type: "string" },
+    effort: { type: "string" },
+    help: { type: "boolean", short: "h" },
+  },
+});
+
+const [cmd, repo] = positionals;
+const log = (m: string) => console.log(m);
+
+if (values.help || !cmd || !repo) {
+  console.log(USAGE);
+  process.exit(values.help ? 0 : 1);
+}
+
+try {
+  if (cmd === "collect") {
+    const f = await collect(repo, {
+      n: Number(values.n),
+      maxDiffKb: Number(values["max-diff-kb"]),
+      minAgeDays: Number(values["min-age-days"]),
+      requireIssue: values["require-issue"],
+      heldPerReverted: Number(values["held-per-reverted"]),
+      matchDays: Number(values["match-days"]),
+      log,
+    });
+    const rev = f.cases.filter((c) => c.reverted).length;
+    const issues = f.cases.filter((c) => c.intentSource === "issue").length;
+    log(`\n${f.cases.length} cases (${rev} reverted, ${f.cases.length - rev} held; ${issues} with a linked issue), ${f.skipped.length} skipped.`);
+  } else if (cmd === "run") {
+    const records = await run(repo, {
+      concurrency: Number(values.concurrency),
+      limit: values.limit ? Number(values.limit) : undefined,
+      prs: values.prs ? values.prs.split(",").map(Number) : undefined,
+      testContextKb: Number(values["test-context-kb"]),
+      reverify: values.reverify,
+      model: values.model,
+      effort: values.effort as never,
+      log,
+    });
+    const failed = records.filter((r) => !r.ok).length;
+    log(`\n${records.length - failed} ok, ${failed} failed. Next: pnpm backtest score ${repo}`);
+  } else if (cmd === "context") {
+    await previewContext(repo, {
+      prs: values.prs ? values.prs.split(",").map(Number) : undefined,
+      testContextKb: Number(values["test-context-kb"]),
+      log,
+    });
+  } else if (cmd === "reverdict") {
+    const changes = reverdict(repo, log);
+    log(`\n${changes.length} packet(s) re-checked, ${changes.filter((c) => c.from !== c.to).length} verdict(s) changed. No API calls made.`);
+  } else if (cmd === "score") {
+    const s = score(repo);
+    log(`reverted flagged: ${s.reverted.flagged}/${s.reverted.n} · held flagged: ${s.held.flagged}/${s.held.n} · lift: ${s.lift?.toFixed(2) ?? "n/a"}`);
+    log(`report: backtest-data/${repo.replace("/", "__")}/report.md`);
+  } else {
+    console.log(USAGE);
+    process.exit(1);
+  }
+} catch (e) {
+  console.error(`error: ${(e as Error).message}`);
+  process.exit(1);
+}
