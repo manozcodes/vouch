@@ -24,7 +24,8 @@ export function defaultCtx(llm: LlmOptions): Ctx {
       ? async (question, fallback) => {
           const rl = createInterface({ input: process.stdin, output: process.stderr });
           try {
-            const answer = (await rl.question(`${question}\n  [${fallback}] › `)).trim();
+            // Show the suggested answer only when there is one; an empty "[]" reads like a broken prompt.
+            const answer = (await rl.question(`${question}\n  ${fallback ? `[${fallback}] ` : ""}› `)).trim();
             return answer || fallback;
           } finally {
             rl.close();

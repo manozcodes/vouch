@@ -119,10 +119,20 @@ async function readRequest(ctx: Ctx, opts: NewOptions): Promise<Request> {
   if (opts.issue) return fetchIssue(opts.issue, ctx.cwd);
   if (opts.title) return { title: opts.title, body: opts.body ?? "" };
   if (!ctx.ask) throw new Error("Pass --issue <number> or --title \"...\" (no terminal to ask in)");
-  const title = await ctx.ask("What should change? (one line)", "");
-  if (!title.trim()) throw new Error("A title is required");
-  const body = await ctx.ask("Any detail: why, constraints, examples? (one line, optional)", "");
-  return { title: title.trim(), body };
+  let title = "";
+  for (let attempt = 0; attempt < 3 && !title; attempt++) {
+    title = (
+      await ctx.ask(
+        attempt === 0
+          ? 'What should change? One line, e.g. "Let support agents refund single items"'
+          : "A short description of the change is needed to draft a contract. What should change?",
+        "",
+      )
+    ).trim();
+  }
+  if (!title) throw new Error('No description given. Run vouch new again, or pass --title "..." or --issue <number>');
+  const body = await ctx.ask("Any detail: why, constraints, examples? One line, or press Enter to skip", "");
+  return { title, body };
 }
 
 export type FailOn = "attention" | "fail" | "never";
