@@ -3,6 +3,7 @@ import type { Backend, Effort } from "@vouchdev/core";
 import { check, init, newIntent, refine, verify, type FailOn } from "./commands.ts";
 import { doctor } from "./doctor.ts";
 import { feedback, learn } from "./learn.ts";
+import { serveMcp } from "./mcp.ts";
 import { defaultCtx, type Ctx } from "./context.ts";
 
 export const USAGE = `vouch: give the intent, let any agent do the work, prove the result.
@@ -21,6 +22,7 @@ Usage:
   vouch feedback <id> confirm|dismiss ["why"] [--contract id]
                                      judge one finding (AC1, R1, S1, T1) from the last packet
   vouch learn [--yes] [--no-propose] refresh the repo profile and propose team conventions from feedback
+  vouch mcp                          run as an MCP server so coding agents can read contracts and verify their work
 
 Model options (new, verify): --model ID (default claude-opus-5-5 or VOUCH_MODEL), --effort low|medium|high
   --backend api           Anthropic API, billed as API credits (default; ANTHROPIC_API_KEY or 'ant auth login')
@@ -88,6 +90,10 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
 
   try {
     switch (cmd) {
+      case "mcp":
+        // stdout now carries the MCP protocol; nothing else may print to it.
+        serveMcp({ cwd: ctx.cwd, llm: ctx.llm });
+        return 0;
       case "doctor":
         return doctor(ctx);
       case "init":

@@ -13,5 +13,11 @@
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.16.0"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/manozcodes/vouch.git",
+    "directory": "packages/backtest"
   }
 }

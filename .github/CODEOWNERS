@@ -1,0 +1,3 @@
+# Default reviewers for every change. Add maintainers per area as the project grows, e.g.:
+#   /packages/core/src/ecosystems.ts  @pack-maintainer
+*  @manozcodes

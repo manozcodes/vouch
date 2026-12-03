@@ -1,0 +1,49 @@
+name: Add or improve a language / stack
+description: Vouch's checks don't understand a language, framework or build tool you use.
+labels: [ecosystem-pack, good first issue]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Language support in Vouch is data: an **ecosystem pack** (see "Any language, framework or stack" in the README).
+        You can try a pack in your own repo today by adding `.vouch/packs/<name>.yml`, and if it works, propose it here.
+  - type: input
+    id: language
+    attributes:
+      label: Language, framework or tool
+      placeholder: Scala with sbt
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Files
+      description: Source file extensions, how test files are named or where they live, manifests and lockfiles, build or CI config files.
+      placeholder: |
+        sources: .scala, .sc
+        tests: src/test/scala/**, *Spec.scala, *Test.scala
+        manifests: build.sbt, project/plugins.sbt
+        lockfiles: (none)
+    validations:
+      required: true
+  - type: textarea
+    id: lines
+    attributes:
+      label: Example lines
+      description: A few real lines (an import, a top-level declaration, a public function) so the patterns can be tested.
+      render: text
+      placeholder: |
+        import com.acme.orders.{Order, Refund}
+        object OrderService {
+        def refund(order: Order): Refund = …
+  - type: textarea
+    id: pack
+    attributes:
+      label: Your pack, if you wrote one
+      render: yaml
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Want to contribute it?
+      options:
+        - label: I'll open a pull request adding this pack (it's a good first contribution)
