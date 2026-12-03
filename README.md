@@ -35,8 +35,12 @@ pnpm vouch verify                    # checks this branch against its contract, 
 pnpm vouch verify 142-refund-flow --fail-on attention --out packet.json
 pnpm vouch verify --suggest-tests    # also drafts the tests for unproven criteria (one extra call)
 pnpm vouch verify --write-tests      # ...and saves them as new files to review and run
+pnpm vouch refine 142-refund-flow    # tidies a contract in place after showing the diff; no model calls
+pnpm vouch refine --check            # CI: exit 1 if refine would change anything (never writes)
 pnpm vouch check                     # validates every contract; no model calls
 ```
+
+`vouch refine` is rule-based and deterministic: running it twice changes nothing the second time, so `--check` right after `--yes` passes. It fixes whitespace, capitalisation and final punctuation, globs like `src/` (which match nothing) to `src/**`, and duplicate globs. It also raises `low` risk to `medium` when the scope reaches auth, payments, billing, migrations, security or secrets. Things that need judgement are printed as notes and never rewritten: vague words such as "properly" or "should work", repeated criteria, over-long criteria, missing scope, and globs that are both allowed and denied. Formatting-only differences don't count as changes, so hand-written files are left alone unless something real changes. If they do change, the note warns that YAML comments will be dropped.
 
 `vouch new` asks for a one-line description, then optional details over several lines (an empty line finishes). Slow steps show a live timer.
 

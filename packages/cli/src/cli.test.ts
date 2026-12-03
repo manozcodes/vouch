@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -131,6 +131,59 @@ describe("vouch check scope warnings", () => {
     write(root, ".vouch/intents/7-refunds.md", CONTRACT);
     expect(await main(["check"], h.ctxFor)).toBe(0);
     expect(h.out.join("\n")).not.toContain("warn");
+  });
+});
+
+describe("vouch refine", () => {
+  const MESSY = CONTRACT.replace("    - src/billing/**", "    - src/billing/\n    - src/billing/**").replace(
+    "text: Refunding one item returns its price.",
+    "text: refunding one item   returns its price",
+  );
+  const file = () => join(root, ".vouch/intents/7-refunds.md");
+  const listing = () => readdirSync(join(root, ".vouch/intents")).sort();
+  beforeEach(() => write(root, ".vouch/intents/7-refunds.md", MESSY));
+
+  it("AC1: shows the diff and asks; declining leaves the file byte-for-byte unchanged", async () => {
+    const h = harness(root, fakeModel().client, ["n"]);
+    expect(await main(["refine", "7-refunds"], h.ctxFor)).toBe(0);
+    expect(h.asked[0]).toMatch(/Apply these changes to .*7-refunds\.md\? \(y\/N\)/);
+    expect(h.out.join("\n")).toMatch(/- {5}- src\/billing\/\n/);
+    expect(h.out.join("\n")).toContain("+     text: Refunding one item returns its price.");
+    expect(readFileSync(file(), "utf8")).toBe(MESSY);
+  });
+
+  it("AC1: confirming overwrites the file in place", async () => {
+    expect(await main(["refine", "7-refunds"], harness(root, fakeModel().client, ["y"]).ctxFor)).toBe(0);
+    const text = readFileSync(file(), "utf8");
+    expect(text).toContain("text: Refunding one item returns its price.");
+    expect(text.match(/src\/billing\/\*\*/g)).toHaveLength(1);
+  });
+
+  it("AC2: --yes applies without asking and creates no other files", async () => {
+    const before = listing();
+    const h = harness(root, fakeModel().client, ["this answer must not be used"]);
+    expect(await main(["refine", "7-refunds", "--yes"], h.ctxFor)).toBe(0);
+    expect(h.asked).toHaveLength(0);
+    expect(readFileSync(file(), "utf8")).not.toBe(MESSY);
+    expect(listing()).toEqual(before);
+  });
+
+  it("AC3 and AC4: --check never writes, fails while changes are pending, passes after --yes", async () => {
+    const model = fakeModel();
+    expect(await main(["refine", "7-refunds", "--check"], harness(root, model.client).ctxFor)).toBe(1);
+    expect(readFileSync(file(), "utf8")).toBe(MESSY);
+    expect(await main(["refine", "7-refunds", "--yes"], harness(root, model.client).ctxFor)).toBe(0);
+    const h = harness(root, model.client);
+    expect(await main(["refine", "7-refunds", "--check"], h.ctxFor)).toBe(0);
+    expect(h.log.join("\n")).toContain("already refined");
+    expect(model.prompts).toHaveLength(0); // refine never calls the model
+  });
+
+  it("refuses to guess without a terminal or --yes", async () => {
+    const h = harness(root, fakeModel().client);
+    expect(await main(["refine", "7-refunds"], h.ctxFor)).toBe(2);
+    expect(h.log.join("\n")).toContain("pass --yes to apply");
+    expect(readFileSync(file(), "utf8")).toBe(MESSY);
   });
 });
 
