@@ -1,0 +1,71 @@
+# Added by `vouch init --action`. Needs an ANTHROPIC_API_KEY repository secret
+# (Settings → Secrets and variables → Actions).
+name: Vouch
+
+on:
+  pull_request:
+  # In live policy mode an approval clears "needs you". This run makes no model call.
+  pull_request_review:
+    types: [submitted, dismissed]
+  # Daily: record how merged PRs turned out, and propose going live when shadow mode has earned it.
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+# One run per PR and event: a new push cancels the run for the previous commit (saves API credits).
+concurrency:
+  group: vouch-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  vouch:
+    if: github.event_name == 'pull_request' || github.event_name == 'pull_request_review'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write # to post the Proof Packet comment
+    outputs:
+      decision: ${{ steps.vouch.outputs.decision }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Vouch compares the PR with the merge-base of its target branch
+      - id: vouch
+        uses: manozcodes/vouch@main
+        with:
+          # Runs on the owner's Claude plan (token from `claude setup-token`).
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          fail-on: fail # or "attention" to gate harder, "never" to only comment
+
+  # Records the decision on the vouch-ledger branch. Write access lives in this job, which
+  # never checks out or runs the PR's code, and Vouch itself only writes to vouch-ledger and
+  # vouch/go-live. GitHub can't limit the token to those branches, so also protect your default
+  # branch (Settings → Rules) so nothing pushes to it without a PR.
+  ledger:
+    needs: vouch
+    # always(): in live mode a "needs you" decision fails the vouch job on purpose, and that
+    # decision still belongs in the ledger. A cancelled or crashed run has no decision output,
+    # so this job is skipped then.
+    if: always() && needs.vouch.outputs.decision != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: manozcodes/vouch@main
+        with:
+          task: ledger-append
+          decision: ${{ needs.vouch.outputs.decision }}
+
+  ledger-update:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # outcomes on vouch-ledger, and the go-live branch
+      pull-requests: write # to propose going live
+    steps:
+      - uses: manozcodes/vouch@main
+        with:
+          task: ledger-update
