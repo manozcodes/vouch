@@ -44,7 +44,7 @@ export function renderOutcomeHeadline(packet: ProofPacket, title: string): strin
 
   return [
     `## ${o ? OUTCOME[o.decision] : VERDICT[packet.verdict]} — ${title}`,
-    ...(o?.mode === "shadow" ? ["<sub>Shadow mode: what Vouch would decide. The decision isn't enforced yet; only the verdict gate (fail-on) applies.</sub>"] : []),
+    ...(o?.mode === "shadow" ? ["<sub>Shadow mode: what Vouch would decide. Nothing is enforced yet: the check passes either way.</sub>"] : []),
     "",
     facts,
     "",

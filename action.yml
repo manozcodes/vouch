@@ -23,7 +23,7 @@ inputs:
     description: Contract id or path in .vouch/intents/. Default - the only contract, or the one named in the branch.
     required: false
   fail-on:
-    description: Fail the check on "fail" verdicts (default), on "attention" too, or "never".
+    description: Only when Vouch can't decide a merge outcome (no policy decision). The merge policy decides the check otherwise - shadow mode always passes, live mode fails needs-you until a member approves. "fail" (default), "attention" or "never".
     required: false
     default: fail
   require-contract:

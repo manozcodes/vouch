@@ -61,8 +61,7 @@ export const POLICY_TEMPLATE = `# Vouch merge policy. Read from the target branc
 # dependencies, vouch-config, removed-exports, blast-radius.
 policy: 1
 
-# shadow: the PR comment says what Vouch would decide, but doesn't enforce it; the
-#         Action's fail-on input still fails the check on a failing verdict.
+# shadow: the PR comment says what Vouch would decide; the check always passes.
 # live:   the Vouch check fails on "needs-you" until a member approves the PR's latest commit.
 #         Make the check required (instead of required approvals) and turn on auto-merge.
 mode: shadow
@@ -119,7 +118,8 @@ jobs:
           anthropic-api-key: \${{ secrets.ANTHROPIC_API_KEY }}
           # Or, in a repository you own, your Claude plan (token from \`claude setup-token\`):
           # claude-code-oauth-token: \${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          fail-on: fail # or "attention" to gate harder, "never" to only comment
+          # The merge policy (.vouch/policy.yml) decides this check: shadow mode never fails
+          # it, live mode fails "needs-you" until a member approves.
 
   # Records the decision on the vouch-ledger branch. Write access lives in this job, which
   # never checks out or runs the PR's code, and Vouch itself only writes to vouch-ledger and
