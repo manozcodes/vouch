@@ -23,7 +23,8 @@ interface FakePull {
 /** In-memory GitHub: branches of files, pulls, and commits on main. Enough for the ledger. */
 function fakeGitHub(opts: { pulls?: FakePull[]; commits?: { sha: string; message: string; date: string; files: string[] }[]; policy?: string } = {}) {
   const branches = new Map<string, Map<string, string>>([["main", new Map(opts.policy ? [[".vouch/policy.yml", opts.policy]] : [])]]);
-  const openPrs: { head: string; title: string; body: string }[] = [];
+  const openPrs: { head: string; title: string; body: string; state: string; merged_at: string | null; html_url: string }[] = [];
+  const tips = new Map<string, string>([["main", "base commit"]]);
   let shaN = 0;
   let conflictOnce = false;
   const sha = (text: string) => `${text.length.toString(16)}${(shaN++).toString(16)}`;
@@ -55,13 +56,19 @@ function fakeGitHub(opts: { pulls?: FakePull[]; commits?: { sha: string; message
         const text = Buffer.from(body.content, "base64").toString("utf8");
         files.set(p, text);
         fileShas.set(`${ref}:${p}`, sha(text));
+        tips.set(ref, body.message);
         return json({});
       }
     }
     if ((m = /^\/git\/refs?\/heads\/(.+)$/.exec(path))) {
-      if (method === "GET") return branches.has(m[1]!) ? json({ object: { sha: "base0000" } }) : json({}, 404);
-      if (method === "PATCH") return json({});
+      if (method === "GET") return branches.has(m[1]!) ? json({ object: { sha: `tip-${m[1]}` } }) : json({}, 404);
+      if (method === "PATCH") {
+        branches.set(m[1]!, new Map(branches.get("main")));
+        tips.set(m[1]!, "base commit");
+        return json({});
+      }
     }
+    if ((m = /^\/git\/commits\/tip-(.+)$/.exec(path))) return json({ message: tips.get(m[1]!) });
     if (path === "/git/trees" && method === "POST") return json({ sha: "tree" });
     if (path === "/git/commits" && method === "POST") {
       expect(body.parents).toEqual([]); // the ledger branch is an orphan
@@ -71,17 +78,22 @@ function fakeGitHub(opts: { pulls?: FakePull[]; commits?: { sha: string; message
       const name = body.ref.replace("refs/heads/", "");
       if (branches.has(name)) return json({}, 422);
       branches.set(name, name === "vouch-ledger" ? new Map([["README.md", "x"]]) : new Map(branches.get("main")));
+      tips.set(name, "base commit");
       return json({});
     }
     if (path === "/pulls" && method === "GET") {
-      if (u.searchParams.get("head")) return json(openPrs.filter((p) => `acme:${p.head}` === u.searchParams.get("head")));
+      if (u.searchParams.get("head")) {
+        const state = u.searchParams.get("state");
+        return json(openPrs.filter((p) => `acme:${p.head}` === u.searchParams.get("head") && (state === "all" || p.state === state)));
+      }
       const page = Number(u.searchParams.get("page") ?? 1);
       const all = (opts.pulls ?? []).filter((p) => p.state === "open").map((p) => ({ number: p.number }));
       return json(all.slice((page - 1) * 100, page * 100));
     }
     if (path === "/pulls" && method === "POST") {
-      openPrs.push(body);
-      return json({ html_url: "https://github.com/acme/shop/pull/999" });
+      const html_url = `https://github.com/acme/shop/pull/${999 + openPrs.length}`;
+      openPrs.push({ ...body, state: "open", merged_at: null, html_url });
+      return json({ html_url });
     }
     if ((m = /^\/pulls\/(\d+)(\/reviews|\/files)?$/.exec(path))) {
       const p = opts.pulls?.find((x) => x.number === Number(m![1]));
@@ -104,9 +116,10 @@ function fakeGitHub(opts: { pulls?: FakePull[]; commits?: { sha: string; message
     throw new Error(`fake GitHub: unhandled ${method} ${path}`);
   }) as typeof fetch;
   return {
-    gh: new GitHubApi("https://api", "acme/shop", "t", impl),
+    gh: new GitHubApi("https://api", "acme/shop", "t", impl, ["vouch-ledger", "vouch/go-live"]),
     branches,
     openPrs,
+    tips,
     conflictNext: () => {
       conflictOnce = true;
     },
@@ -160,6 +173,16 @@ describe("ledger writes", () => {
     await appendEvents(f.gh, [decision(2)]);
     expect((await readLedger(f.gh)).events).toHaveLength(2);
     await expect(appendEvents(f.gh, [{ ...decision(4), headSha: "not a sha" }])).rejects.toThrow();
+  });
+});
+
+describe("write guard", () => {
+  it("refuses to write to any branch but the ledger and go-live branches", async () => {
+    const f = fakeGitHub();
+    await expect(f.gh.putFile("src/a.ts", "main", "x", "m")).rejects.toThrow(/refuses to write to branch "main"/);
+    await expect(f.gh.createBranch("main", "abc")).rejects.toThrow(/refuses/);
+    await expect(f.gh.resetBranch("release", "abc")).rejects.toThrow(/refuses/);
+    await expect(new GitHubApi("https://api", "acme/shop", "t").ensureOrphanBranch("vouch-ledger", "x")).rejects.toThrow(/allowed: none/);
   });
 });
 
@@ -225,6 +248,33 @@ describe("the scheduled update", () => {
     await appendEvents(f.gh, [...open, merged(61)].map((p) => decision(p.number)));
     const r = await updateLedger(f.gh, { now, defaultBranch: "main", maxPrs: 5 });
     expect(r.settled.map((o) => o.pr)).toEqual([61]);
+  });
+
+  it("doesn't ask again after the team closed the go-live PR, and leaves a branch it didn't make alone", async () => {
+    const pulls = Array.from({ length: 20 }, (_, i) => merged(i + 1));
+    const f = fakeGitHub({ pulls, policy: SHADOW });
+    await appendEvents(f.gh, pulls.map((p) => decision(p.number)));
+    expect((await updateLedger(f.gh, { now, defaultBranch: "main" })).goLivePr).toBeDefined();
+    f.openPrs[0]!.state = "closed"; // the team said "not yet"
+    const after = await updateLedger(f.gh, { now, defaultBranch: "main" });
+    expect(after.goLivePr).toBeUndefined();
+    expect(after.goLiveSkipped).toMatch(/the team closed .*pull\/999; reopen it, or delete the vouch\/go-live branch/);
+    expect(f.openPrs).toHaveLength(1);
+
+    const g = fakeGitHub({ pulls, policy: SHADOW });
+    await appendEvents(g.gh, pulls.map((p) => decision(p.number)));
+    g.branches.set("vouch/go-live", new Map([["notes.md", "someone's work"]]));
+    g.tips.set("vouch/go-live", "WIP: my own experiment");
+    const r = await updateLedger(g.gh, { now, defaultBranch: "main" });
+    expect(r.goLiveSkipped).toMatch(/exists that Vouch didn't make/);
+    expect(g.branches.get("vouch/go-live")!.get("notes.md")).toBe("someone's work");
+
+    // A stale branch Vouch made itself (its PR deleted with no record) is reused.
+    const h = fakeGitHub({ pulls, policy: SHADOW });
+    await appendEvents(h.gh, pulls.map((p) => decision(p.number)));
+    h.branches.set("vouch/go-live", new Map());
+    h.tips.set("vouch/go-live", "Vouch: switch the merge policy to live");
+    expect((await updateLedger(h.gh, { now, defaultBranch: "main" })).goLivePr).toBeDefined();
   });
 
   it("doesn't propose going live below the bar, or when the policy is already live", async () => {

@@ -126,6 +126,8 @@ export interface UpdateReport {
   stats: LedgerStats;
   /** URL of the go-live PR, when one was opened. */
   goLivePr?: string;
+  /** Why no go-live PR was opened although the numbers allow it. */
+  goLiveSkipped?: string;
 }
 
 /**
@@ -150,36 +152,52 @@ export async function updateLedger(gh: GitHubApi, opts: { now?: Date; maxPrs?: n
   }
   await appendEvents(gh, settled);
   const stats = ledgerStats([...events, ...settled]);
-  const goLivePr = stats.readyForLive ? await proposeLive(gh, opts.defaultBranch, stats) : undefined;
-  return { settled, stats, ...(goLivePr ? { goLivePr } : {}) };
+  const live = stats.readyForLive ? await proposeLive(gh, opts.defaultBranch, stats) : undefined;
+  return { settled, stats, ...(live?.url ? { goLivePr: live.url } : {}), ...(live?.skipped ? { goLiveSkipped: live.skipped } : {}) };
 }
 
-const GO_LIVE_BRANCH = "vouch/go-live";
+export const GO_LIVE_BRANCH = "vouch/go-live";
 
-/** Open (once) a PR that changes `mode: shadow` to `mode: live` on the default branch. */
-async function proposeLive(gh: GitHubApi, base: string, stats: LedgerStats): Promise<string | undefined> {
+const GO_LIVE_TITLE = "Vouch: switch the merge policy to live";
+
+/**
+ * Open a PR that changes `mode: shadow` to `mode: live` on the default branch, once. A closed
+ * go-live PR means the team said "not yet": Vouch doesn't ask again until someone reopens it or
+ * deletes the branch. A `vouch/go-live` branch that Vouch didn't make is left alone.
+ */
+async function proposeLive(gh: GitHubApi, base: string, stats: LedgerStats): Promise<{ url?: string; skipped?: string } | undefined> {
   const policy = await gh.getFile(".vouch/policy.yml", base);
-  if (!policy) return undefined;
+  if (!policy) return { skipped: `no .vouch/policy.yml on ${base}` };
   let mode: string;
   try {
     mode = parsePolicy(policy.text).mode;
   } catch {
-    return undefined; // a broken policy is reported by every verify run; don't build on it
+    return { skipped: ".vouch/policy.yml doesn't parse" }; // every verify run reports it
   }
   if (mode !== "shadow") return undefined;
   const owner = gh.repository.split("/")[0];
-  const open = await gh.ok<unknown[]>("GET", `/pulls?state=open&head=${encodeURIComponent(`${owner}:${GO_LIVE_BRANCH}`)}`);
-  if (open.length) return undefined;
+  const earlier = await gh.ok<{ state: string; merged_at?: string | null; html_url: string }[]>(
+    "GET",
+    `/pulls?state=all&head=${encodeURIComponent(`${owner}:${GO_LIVE_BRANCH}`)}`,
+  );
+  const openPr = earlier.find((p) => p.state === "open");
+  if (openPr) return { skipped: `already proposed: ${openPr.html_url}` };
+  const declined = earlier.find((p) => p.state === "closed" && !p.merged_at);
+  if (declined) return { skipped: `the team closed ${declined.html_url}; reopen it, or delete the ${GO_LIVE_BRANCH} branch to be asked again` };
 
   const live = /^mode:\s*shadow\b.*$/m.test(policy.text) ? policy.text.replace(/^mode:\s*shadow\b.*$/m, "mode: live") : `${policy.text.replace(/\n?$/, "\n")}mode: live\n`;
   const baseSha = (await gh.ok<{ object: { sha: string } }>("GET", `/git/ref/heads/${encodeURIComponent(base)}`)).object.sha;
-  const made = await gh.call("POST", "/git/refs", { ref: `refs/heads/${GO_LIVE_BRANCH}`, sha: baseSha });
-  if (made.status === 422) await gh.ok("PATCH", `/git/refs/heads/${GO_LIVE_BRANCH}`, { sha: baseSha, force: true });
-  else if (made.status >= 300) throw new Error(`Creating ${GO_LIVE_BRANCH} failed: ${made.status}`);
-  await gh.putFile(".vouch/policy.yml", GO_LIVE_BRANCH, live, "Vouch: switch the merge policy to live", policy.sha);
+  if (!(await gh.createBranch(GO_LIVE_BRANCH, baseSha))) {
+    // The branch exists. Reset it only if its tip is Vouch's own commit.
+    const tip = (await gh.ok<{ object: { sha: string } }>("GET", `/git/ref/heads/${GO_LIVE_BRANCH}`)).object.sha;
+    const message = (await gh.ok<{ message?: string }>("GET", `/git/commits/${tip}`)).message ?? "";
+    if (!message.startsWith(GO_LIVE_TITLE)) return { skipped: `a ${GO_LIVE_BRANCH} branch exists that Vouch didn't make; rename or delete it` };
+    await gh.resetBranch(GO_LIVE_BRANCH, baseSha);
+  }
+  await gh.putFile(".vouch/policy.yml", GO_LIVE_BRANCH, live, GO_LIVE_TITLE, policy.sha);
   const pct = Math.round((stats.agreement ?? 0) * 100);
   const pr = await gh.ok<{ html_url: string }>("POST", "/pulls", {
-    title: "Vouch: switch the merge policy to live",
+    title: GO_LIVE_TITLE,
     head: GO_LIVE_BRANCH,
     base,
     body: [
@@ -190,7 +208,7 @@ async function proposeLive(gh: GitHubApi, base: string, stats: LedgerStats): Pro
       renderStats(stats),
     ].join("\n"),
   });
-  return pr.html_url;
+  return { url: pr.html_url };
 }
 
 /** A short markdown summary, for the job summary and `vouch ledger`. */
@@ -199,6 +217,9 @@ export function renderStats(stats: LedgerStats): string {
   const lines = [
     `**${stats.decisions} decision(s):** ${stats.byDecision.auto} auto · ${stats.byDecision.sample} sample · ${stats.byDecision["needs-you"]} needs-you`,
     `**Agreement:** ${stats.right} of ${stats.judged} settled "may merge" decisions were right (${pct(stats.right, stats.judged)}). Going live is suggested at ${GO_LIVE.minDecisions} decisions and ${Math.round(GO_LIVE.minAgreement * 100)}%: ${stats.readyForLive ? "**ready**" : "not yet"}.`,
+    ...(stats.unscored
+      ? [`${stats.unscored} settled PR(s) couldn't be scored: Vouch never decided the commit that merged (a cancelled or failed run, or a push after the last check).`]
+      : []),
   ];
   const agents = Object.entries(stats.byAgent).sort((a, b) => b[1].judged - a[1].judged);
   if (agents.length) {

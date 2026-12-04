@@ -174,6 +174,12 @@ export interface LedgerStats {
   right: number;
   /** right / judged, or undefined when nothing is judged yet. */
   agreement?: number;
+  /**
+   * Settled PRs that can't be judged: no decision about the commit that merged (its last run
+   * was cancelled or failed, or it was pushed after the last check). Shown so a shrinking sample
+   * is visible, never silently counted as right.
+   */
+  unscored: number;
   /** Judged decisions per agent, so teams can see which agents earn trust. */
   byAgent: Record<string, { judged: number; right: number }>;
   readyForLive: boolean;
@@ -187,7 +193,13 @@ export function ledgerStats(events: LedgerEvent[]): LedgerStats {
     decisions++;
     byDecision[e.decision]++;
   }
-  const judged = judge(events).filter((j) => j.right !== undefined);
+  const all = judge(events);
+  const judged = all.filter((j) => j.right !== undefined);
+  const decided = new Set(events.filter((e) => e.type === "decision").map((e) => e.pr));
+  const firstOutcome = new Map<number, OutcomeEvent>();
+  for (const e of events) if (e.type === "outcome" && !firstOutcome.has(e.pr)) firstOutcome.set(e.pr, e);
+  const paired = new Set(all.map((j) => j.outcome.pr));
+  const unscored = [...firstOutcome.values()].filter((o) => o.result !== "closed" && decided.has(o.pr) && !paired.has(o.pr)).length;
   const right = judged.filter((j) => j.right).length;
   const byAgent: LedgerStats["byAgent"] = {};
   for (const j of judged) {
@@ -202,6 +214,7 @@ export function ledgerStats(events: LedgerEvent[]): LedgerStats {
     judged: judged.length,
     right,
     ...(agreement !== undefined ? { agreement } : {}),
+    unscored,
     byAgent,
     readyForLive: judged.length >= GO_LIVE.minDecisions && (agreement ?? 0) >= GO_LIVE.minAgreement,
   };

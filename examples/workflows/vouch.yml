@@ -41,9 +41,14 @@ jobs:
           suggest-tests: "true" # draft tests for unproven criteria
 
   # Records the decision on the vouch-ledger branch. Write access lives in this job, which
-  # never checks out or runs the PR's code.
+  # never checks out or runs the PR's code, and Vouch itself only writes to vouch-ledger and
+  # vouch/go-live. GitHub can't limit the token to those branches, so also protect your default
+  # branch (Settings → Rules) so nothing pushes to it without a PR.
   ledger:
     needs: vouch
+    # always(): in live mode a "needs you" decision fails the vouch job on purpose, and that
+    # decision still belongs in the ledger. A cancelled or crashed run has no decision output,
+    # so this job is skipped then.
     if: always() && needs.vouch.outputs.decision != ''
     runs-on: ubuntu-latest
     permissions:

@@ -1,9 +1,9 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import type { Backend, Effort } from "@vouchdev/core";
-import { DecisionEvent, detectAgent, LEDGER_VERSION, type Outcome, type PolicyMode } from "@vouchdev/spec";
+import { DecisionEvent, detectAgent, LEDGER_BRANCH, LEDGER_VERSION, type Outcome, type PolicyMode } from "@vouchdev/spec";
 import { verify, type FailOn } from "./commands.ts";
 import { GitHubApi } from "./github.ts";
-import { appendEvents, renderStats, updateLedger } from "./ledger.ts";
+import { appendEvents, GO_LIVE_BRANCH, renderStats, updateLedger } from "./ledger.ts";
 import { LocalRepo } from "./repo.ts";
 import type { Ctx } from "./context.ts";
 
@@ -379,7 +379,7 @@ function commitMessages(workspace: string, mergeBase: string, headSha: string): 
 
 function api(env: ActionEnv, fetchImpl: typeof fetch): GitHubApi {
   if (!env.token) throw new Error("The ledger needs a github-token with contents: write");
-  return new GitHubApi(env.apiUrl, env.repository, env.token, fetchImpl);
+  return new GitHubApi(env.apiUrl, env.repository, env.token, fetchImpl, [LEDGER_BRANCH, GO_LIVE_BRANCH]);
 }
 
 /** ledger-append: write the decision the verify job made. Runs no PR code, so it can hold write access. */
@@ -411,6 +411,7 @@ async function ledgerUpdate(env: ActionEnv, fetchImpl: typeof fetch, log: (t: st
       "",
       renderStats(report.stats),
       ...(report.goLivePr ? ["", `Shadow mode has earned it: opened ${report.goLivePr} to switch the policy to live.`] : []),
+      ...(report.goLiveSkipped ? ["", `Ready to go live, but no PR opened: ${report.goLiveSkipped}.`] : []),
     ];
     for (const l of lines) log(l);
     if (env.stepSummary) appendFileSync(env.stepSummary, `${lines.join("\n")}\n`);
