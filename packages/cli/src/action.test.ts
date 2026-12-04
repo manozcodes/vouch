@@ -139,6 +139,23 @@ describe("runAction", () => {
     expect(await runAction(env({ contract: "9-missing" }), ctxFor(fakeModel()), fakeGitHub().impl)).toBe(2);
   });
 
+  it("picks the contract named in the PR's head branch, though CI checks out a detached commit", async () => {
+    const c = (id: string) => `---\nvouch: "0.1"\nid: ${id}\ntitle: T ${id}\nintent: I\nrisk: low\nscope:\n  allow: [src/**]\n  deny: []\nlimits: {}\ncriteria:\n  - id: AC1\n    text: x\n---\n`;
+    write(root, ".vouch/intents/1-a.md", c("1-a"));
+    write(root, ".vouch/intents/2-b.md", c("2-b"));
+    git(root, "add", ".");
+    git(root, "commit", "-q", "-m", "work");
+    git(root, "checkout", "-q", "--detach"); // like actions/checkout on refs/pull/N/merge
+    const out = {
+      criteria: [{ id: "AC1", status: "proven", evidence: [], reasoning: "r" }],
+      risk: { tier: "low", blastRadius: [], reasons: [] },
+      summary: "s",
+    };
+    const gh = fakeGitHub();
+    expect(await runAction({ ...env(), headRef: "feature/2-b-thing" }, ctxFor(fakeModel(out)), gh.impl)).toBe(0);
+    expect(JSON.parse(gh.calls.at(-1)!.body!).body).toContain("— T 2-b");
+  });
+
   it("verifies against origin/<base>, posts the packet, and gates on the verdict", async () => {
     write(
       root,
