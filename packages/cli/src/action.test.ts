@@ -181,6 +181,42 @@ describe("runAction", () => {
     expect(await runAction(env({ failOn: "attention" }), ctxFor(fakeModel(verdict("unproven", "high"))), fakeGitHub().impl)).toBe(0);
   });
 
+  it("warns about other open PRs editing the same files, and the verifier sees it", async () => {
+    write(root, ".vouch/intents/1-a.md", `---\nvouch: "0.1"\nid: 1-a\ntitle: Bump a\nintent: a becomes 2\nrisk: low\nscope:\n  allow: [src/**]\n  deny: []\nlimits: {}\ncriteria:\n  - id: AC1\n    text: a is 2\n---\n`);
+    const calls: { method: string; url: string; body?: string }[] = [];
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      calls.push({ method, url, ...(init?.body ? { body: String(init.body) } : {}) });
+      const path = new URL(url).pathname;
+      if (method !== "GET") return new Response(JSON.stringify({ id: 1 }));
+      if (path.endsWith("/pulls/42/files")) return new Response(JSON.stringify([{ filename: "src/a.ts" }]));
+      if (path.endsWith("/pulls/7/files")) return new Response(JSON.stringify([{ filename: "src/a.ts" }]));
+      if (path.endsWith("/pulls")) return new Response(JSON.stringify([{ number: 42, head: { ref: "pr" } }, { number: 7, head: { ref: "other-agent" } }]));
+      return new Response("[]");
+    }) as typeof fetch;
+    let prompt = "";
+    const client = {
+      beta: {
+        messages: {
+          parse: async (req: { messages: { content: string }[] }) => {
+            prompt = req.messages[0]!.content;
+            return {
+              model: "claude-opus-5-5",
+              stop_reason: "end_turn",
+              stop_details: null,
+              parsed_output: { criteria: [{ id: "AC1", status: "proven", evidence: [], reasoning: "r" }], risk: { tier: "low", blastRadius: [], reasons: [] }, summary: "s" },
+              usage: { input_tokens: 1, output_tokens: 1 },
+            };
+          },
+        },
+      },
+    } as unknown as Anthropic;
+    expect(await runAction(env(), ctxFor(client), fetchImpl)).toBe(0);
+    expect(prompt).toContain("also changed by open PR #7 (other-agent): src/a.ts");
+    const posted = JSON.parse(calls.filter((c) => c.method === "POST").at(-1)!.body!).body as string;
+    expect(posted).toContain("also changed by open PR #7 (other-agent): src/a.ts");
+  });
+
   describe("merge policy", () => {
     const HEAD = "abc123";
     const contract = (risk: string) =>

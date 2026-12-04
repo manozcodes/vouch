@@ -4,6 +4,8 @@ import { DecisionEvent, detectAgent, LEDGER_BRANCH, LEDGER_VERSION, type Outcome
 import { verify, type FailOn } from "./commands.ts";
 import { GitHubApi } from "./github.ts";
 import { appendEvents, GO_LIVE_BRANCH, renderStats, updateLedger } from "./ledger.ts";
+import { laneSignals, openPrs } from "./lanes.ts";
+import { pickContract } from "./commands.ts";
 import { LocalRepo } from "./repo.ts";
 import type { Ctx } from "./context.ts";
 
@@ -239,8 +241,10 @@ export async function runAction(env: ActionEnv, makeCtx: (llm: Ctx["llm"]) => Ct
   let markdown: string;
   let code: number;
   let record: OutcomeRecord | undefined;
+  const lanes = await laneCheck(env, fetchImpl, log);
   try {
     const { packet, exitCode, usage, mergeBase } = await verify(ctx, {
+      ...(lanes.length ? { signals: lanes } : {}),
       ...(env.inputs.contract ? { contract: env.inputs.contract } : {}),
       ...(env.baseRef ? { base: `origin/${env.baseRef}` } : {}),
       ...(env.headRef ? { branch: env.headRef } : {}),
@@ -432,5 +436,29 @@ async function ledgerUpdate(env: ActionEnv, fetchImpl: typeof fetch, log: (t: st
   } catch (e) {
     log(`::error title=Vouch ledger::${(e as Error).message.split("\n")[0]}`);
     return 2;
+  }
+}
+
+/**
+ * Lane checks against the repository's other open PRs (see lanes.ts). Best effort: a failure
+ * here only costs the warnings, never the verification.
+ */
+async function laneCheck(env: ActionEnv, fetchImpl: typeof fetch, log: (t: string) => void): Promise<string[]> {
+  if (!env.pr || !env.token) return [];
+  try {
+    const gh = new GitHubApi(env.apiUrl, env.repository, env.token, fetchImpl);
+    const mine = (await gh.list<{ filename: string }>(`/pulls/${env.pr}/files`, 3)).map((f) => f.filename);
+    let contractId: string | undefined;
+    try {
+      contractId = pickContract(new LocalRepo(env.workspace), env.inputs.contract, env.headRef).contract.id;
+    } catch {
+      contractId = undefined; // no single contract: verify reports that itself
+    }
+    const signals = laneSignals({ pr: env.pr, files: mine, ...(contractId ? { contractId } : {}), others: await openPrs(gh) });
+    if (signals.length) log(`  lanes: ${signals.length} overlap(s) with other open PRs`);
+    return signals;
+  } catch (e) {
+    log(`::warning title=Vouch lanes::couldn't compare with other open PRs: ${(e as Error).message.split("\n")[0]}`);
+    return [];
   }
 }
