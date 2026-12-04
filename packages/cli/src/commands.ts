@@ -345,6 +345,8 @@ export interface VerifyOptions {
    * can't tell the branch, so the Action passes the PR's head branch here.
    */
   branch?: string;
+  /** Extra facts for the verifier and the packet (e.g. lane checks against other open PRs). */
+  signals?: string[];
 }
 
 /** Read JUnit XML from files or folders (searched recursively for *.xml). */
@@ -393,6 +395,7 @@ export async function verify(
   // The target may have moved on since this branch started; check additions against its tip too.
   const targetTip = repo.resolve(base);
   const impact = analyzeImpact(repo, mergeBase, diff, 12, targetTip, eco);
+  for (const s of opts.signals ?? []) if (!impact.signals.includes(s)) impact.signals.push(s);
   ctx.log(`Verifying against ${path} (base ${base} @ ${mergeBase.slice(0, 8)}${targetTip !== mergeBase ? `, target tip ${targetTip.slice(0, 8)}` : ""})`);
   ctx.log(`  context: ${tests.length} existing test file(s)${tests.length ? `: ${tests.slice(0, 10).map((t) => t.path).join(", ")}` : ""}`);
   if (impact.signals.length || impact.symbols.some((s) => s.dependents)) {

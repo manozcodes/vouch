@@ -252,6 +252,10 @@ The model defaults to `claude-opus-5-5` at `high` effort. Override it with `--mo
 
 `pnpm backtest causes` runs the second test: a blind judge per packet, plus a control packet from the same repo.
 
+## Lane checks
+
+Parallel agents work best in lanes that don't overlap. On each PR the Action compares the change with the repository's other open PRs (the 30 most recently updated) and reports, as facts the verifier sees and the packet shows under *What could break*: files another open PR also changes (overlapping edits from parallel work fail more often), and other open PRs working on the same contract (if its steps depend on each other, one agent working in order beats several in parallel). These are warnings, never a gate. If the comparison fails, the PR is still verified.
+
 ## Best of N: `vouch rank`
 
 When several agents (or one agent several times) attempt the same contract on separate branches or worktrees, `vouch rank <contract> <branch> <branch> …` verifies each attempt the same way, against the same contract from the target branch, and ranks them: verdict first, then the merge decision, criteria proven, criteria weakly proven, risk, files outside scope, and finally the smaller diff. Picking the best of N attempts works far better with an automatic check than by eye; this makes Vouch that check. Branches with no changes, or that don't exist, are listed as skipped. Then run `vouch verify` on the winner before merging.
