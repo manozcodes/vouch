@@ -1,0 +1,23 @@
+# Vouch merge policy. Read from the target branch, so a PR can't loosen the rules that judge it.
+# Each verified PR gets one outcome:
+#   auto       proven, low risk, CI test results given, no rule below fires: may merge on its own
+#   sample     may merge; a person looks at a sample afterwards
+#   needs-you  a person approves before it merges
+#
+# Built-in rules that always need a person: migrations, auth, payments, secrets, ci,
+# dependencies, vouch-config, removed-exports, blast-radius.
+policy: 1
+
+# shadow: the PR comment says what Vouch would decide; nothing is gated.
+# live:   the Vouch check fails on "needs-you" until a member approves the PR's latest commit.
+#         Make the check required (instead of required approvals) and turn on auto-merge.
+mode: shadow
+
+needsPerson:
+  paths: []        # extra globs, e.g. ["src/pricing/**"]
+  blastRadius: 10  # changed code used by more than this many other files needs a person
+
+# Turning a built-in rule off is shown in every Proof Packet, with your reason.
+override: []
+#  - rule: dependencies
+#    reason: Renovate PRs run the full test suite and are reverted automatically on failure

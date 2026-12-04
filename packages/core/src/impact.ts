@@ -12,6 +12,33 @@ export interface Impact {
   symbols: { name: string; file: string; dependents: number; sample: string[] }[];
   /** Plain-language signals of side-effect risk. */
   signals: string[];
+  /** The same findings as structured data, for the merge policy (see impactFacts). */
+  facts?: ImpactFacts;
+}
+
+export interface ImpactFacts {
+  /** Shipped dependency manifests and lockfiles the change touches. */
+  dependencyFiles: string[];
+  /** Public declarations the change removes, as "file: name". */
+  removedExports: string[];
+}
+
+/** Structured findings the merge policy acts on. Same rules as impactSignals. */
+export function impactFacts(diff: string, eco: Ecosystems = DEFAULT_ECOSYSTEMS): ImpactFacts {
+  const dependencyFiles: string[] = [];
+  const removedExports: string[] = [];
+  for (const f of parseDiff(diff)) {
+    if (isTestFile(f.file) || isSupportFile(f.file)) continue;
+    const kind = eco.kindOf(f.file);
+    if (kind === "manifest" || kind === "lockfile") dependencyFiles.push(f.file);
+    if (eco.isCode(f.file)) {
+      const name = (l: string) => eco.declared(f.file, l) ?? eco.topDeclared(f.file, l);
+      const kept = new Set(f.added.filter((l) => eco.isExported(f.file, l)).map(name));
+      const gone = f.removed.filter((l) => eco.isExported(f.file, l)).map(name).filter((n): n is string => !!n && !kept.has(n));
+      for (const n of new Set(gone)) removedExports.push(`${f.file}: ${n}`);
+    }
+  }
+  return { dependencyFiles: [...new Set(dependencyFiles)], removedExports };
 }
 
 const GENERIC = new Set([
@@ -196,7 +223,7 @@ export function analyzeImpact(
     for (const d of duplicateAdditions(git, ref, diff, eco)) if (!signals.includes(d)) signals.push(d);
   }
   for (const s of symbols) if (s.removed && s.dependents) signals.push(`removes ${s.name} (${s.file}), still referenced by ${s.dependents} file(s)`);
-  return { symbols: symbols.map(({ removed: _r, ...rest }) => rest), signals };
+  return { symbols: symbols.map(({ removed: _r, ...rest }) => rest), signals, facts: impactFacts(diff, eco) };
 }
 
 /** The impact section of the verifier prompt. */

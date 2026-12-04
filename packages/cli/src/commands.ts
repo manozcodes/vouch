@@ -50,6 +50,32 @@ drafted contracts, reverts, and which drafted tests were kept. Conventions take 
 a person approves them. \`packs/\` holds custom ecosystem packs for languages Vouch doesn't know.
 `;
 
+/** The merge policy `vouch init` starts a repository with: shadow mode, built-in rules on. */
+export const POLICY_TEMPLATE = `# Vouch merge policy. Read from the target branch, so a PR can't loosen the rules that judge it.
+# Each verified PR gets one outcome:
+#   auto       proven, low risk, CI test results given, no rule below fires: may merge on its own
+#   sample     may merge; a person looks at a sample afterwards
+#   needs-you  a person approves before it merges
+#
+# Built-in rules that always need a person: migrations, auth, payments, secrets, ci,
+# dependencies, vouch-config, removed-exports, blast-radius.
+policy: 1
+
+# shadow: the PR comment says what Vouch would decide; nothing is gated.
+# live:   the Vouch check fails on "needs-you" until a member approves the PR's latest commit.
+#         Make the check required (instead of required approvals) and turn on auto-merge.
+mode: shadow
+
+needsPerson:
+  paths: []        # extra globs, e.g. ["src/pricing/**"]
+  blastRadius: 10  # changed code used by more than this many other files needs a person
+
+# Turning a built-in rule off is shown in every Proof Packet, with your reason.
+override: []
+#  - rule: dependencies
+#    reason: Renovate PRs run the full test suite and are reverted automatically on failure
+`;
+
 /** The workflow `vouch init --action` adds: verify every PR and post the Proof Packet. */
 export const ACTION_WORKFLOW = `# Added by \`vouch init --action\`. Needs an ANTHROPIC_API_KEY repository secret
 # (Settings → Secrets and variables → Actions).
@@ -57,10 +83,13 @@ name: Vouch
 
 on:
   pull_request:
+  # In live policy mode an approval clears "needs you". This run makes no model call.
+  pull_request_review:
+    types: [submitted, dismissed]
 
-# One run per PR: a new push cancels the run for the previous commit (saves API credits).
+# One run per PR and event: a new push cancels the run for the previous commit (saves API credits).
 concurrency:
-  group: vouch-\${{ github.event.pull_request.number || github.ref }}
+  group: vouch-\${{ github.event_name }}-\${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -90,6 +119,11 @@ export function init(ctx: Ctx, opts: { action?: boolean } = {}): void {
   if (!existsSync(readme)) {
     writeFileSync(readme, VOUCH_README);
     created.push(`${VOUCH_DIR}/README.md`);
+  }
+  const policy = repo.path(VOUCH_DIR, "policy.yml");
+  if (!existsSync(policy)) {
+    writeFileSync(policy, POLICY_TEMPLATE);
+    created.push(`${VOUCH_DIR}/policy.yml`);
   }
   const ignore = repo.path(VOUCH_DIR, ".gitignore");
   if (!existsSync(ignore)) {
@@ -293,10 +327,16 @@ export async function verify(ctx: Ctx, opts: VerifyOptions): Promise<{ packet: P
   if (impact.signals.length || impact.symbols.some((s) => s.dependents)) {
     ctx.log(`  impact: ${impact.signals.length} signal(s), changed code used in up to ${Math.max(0, ...impact.symbols.map((s) => s.dependents))} other file(s)`);
   }
+  const policy = trusted.policy();
+  // The judged contract is reported on its own (new or changed); other .vouch/ edits are config changes.
+  const vouchFiles = repo.vouchFilesChanged(mergeBase).filter((f) => f !== path);
+  if (vouchFiles.includes(".vouch/policy.yml")) {
+    ctx.log(`  note: this change edits .vouch/policy.yml; the policy from ${base} applies until it merges`);
+  }
   const head = repo.head();
   const { packet, usage } = await withProgress(ctx, "Verifying", () =>
     verifyChange(
-      { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests, impact, guidance: readGuidance(repo, "verification", trusted), contractCheck: check, newContractNeedsReview: opts.newContractNeedsReview ?? false, ...(testRun ? { testRun } : {}) },
+      { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests, impact, guidance: readGuidance(repo, "verification", trusted), contractCheck: check, newContractNeedsReview: opts.newContractNeedsReview ?? false, policy, vouchFiles, ...(testRun ? { testRun } : {}) },
       ctx.llm,
     ),
   );

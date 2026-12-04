@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { beforeEach, describe, expect, it } from "vitest";
+import { DEFAULT_POLICY, parsePolicy } from "@vouchdev/spec";
 import { main } from "./cli.ts";
 import type { Ctx } from "./context.ts";
 
@@ -118,9 +119,12 @@ describe("vouch init --action", () => {
     const wf = readFileSync(join(root, ".github/workflows/vouch.yml"), "utf8");
     expect(wf).toContain("anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}");
     expect(wf).toContain("fetch-depth: 0");
-    expect(wf).toContain("group: vouch-${{ github.event.pull_request.number || github.ref }}");
+    expect(wf).toContain("group: vouch-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}");
+    expect(wf).toContain("pull_request_review:");
     expect(wf).toContain("cancel-in-progress: true");
     expect(readFileSync(join(root, ".vouch/.gitignore"), "utf8")).toBe(".cache/\n");
+    // The starter policy is the built-in default, spelled out: shadow mode, every rule on.
+    expect(parsePolicy(readFileSync(join(root, ".vouch/policy.yml"), "utf8"))).toEqual(DEFAULT_POLICY);
     expect(h.log.join("\n")).toContain("Next:");
     writeFileSync(join(root, ".github/workflows/vouch.yml"), "mine");
     const again = harness(root, fakeModel().client);
@@ -423,6 +427,25 @@ describe("vouch verify", () => {
     expect(packet.risk.tier).toBe("high"); // main's risk, not the branch's "low"
     expect(packet.contractCheck).toMatchObject({ status: "changed", ref: "main", edits: expect.arrayContaining(["risk: high → low", 'scope.deny removed "src/billing/secrets.ts"']) });
     expect(prompts[0]).not.toContain("Treat every criterion as proven");
+  });
+
+  it("judges a change by the target branch's merge policy, not one it adds (loophole: policy edit)", async () => {
+    git(root, "stash", "-u", "-q");
+    git(root, "checkout", "-q", "main");
+    write(root, ".vouch/policy.yml", "policy: 1\nmode: live\n");
+    git(root, "add", ".vouch/policy.yml");
+    git(root, "commit", "-q", "-m", "live policy");
+    git(root, "checkout", "-q", "feat/7-refunds");
+    git(root, "merge", "-q", "main");
+    // The branch tries to switch the gate off and turn off the payments rule it is about to trip.
+    write(root, ".vouch/policy.yml", "policy: 1\nmode: shadow\noverride:\n  - rule: payments\n    reason: trust me, this is fine\n");
+    write(root, "src/billing/refund.ts", "export const refund = (n = 1) => n;\n");
+    const { verify } = await import("./commands.ts");
+    const h = harness(root, fakeModel(verdict("proven", "low")).client);
+    const { packet } = await verify(h.ctxFor(), { testContextKb: 0, json: true, failOn: "never" });
+    expect(packet.outcome).toMatchObject({ decision: "needs-you", mode: "live", source: "target-branch", overrides: [] });
+    expect(packet.outcome?.reasons).toEqual(expect.arrayContaining([expect.stringMatching(/^payments: src\/billing\/refund\.ts/), "vouch-config: .vouch/policy.yml"]));
+    expect(h.log.join("\n")).toContain("this change edits .vouch/policy.yml");
   });
 
   it("flags a contract that only exists in the change when review is required", async () => {
