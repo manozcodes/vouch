@@ -19,7 +19,7 @@ describe("merge policy file", () => {
     expect(DEFAULT_POLICY).toEqual({
       policy: 1,
       mode: "shadow",
-      verification: { low: [], medium: [], high: ["security", "side-effects", "test-strength"], largeDiffKb: 100 },
+      verification: { low: [], medium: [], high: ["security", "side-effects", "test-strength"], largeDiffKb: 100, council: { seats: 3, models: [] } },
       needsPerson: { paths: [], blastRadius: 10 },
       override: [],
     });
@@ -85,10 +85,10 @@ describe("decideOutcome", () => {
 
 describe("how much checking a change gets", () => {
   it("scales the reviewers with the contract's risk, and treats a large diff as high risk", () => {
-    expect(reviewersFor(DEFAULT_POLICY, "low", 5)).toEqual({ depth: "low", roles: [], reason: "contract risk is low" });
+    expect(reviewersFor(DEFAULT_POLICY, "low", 5)).toEqual({ depth: "low", roles: [], reason: "contract risk is low", council: { seats: 3, models: [] } });
     expect(reviewersFor(DEFAULT_POLICY, "medium", 5).roles).toEqual([]);
-    expect(reviewersFor(DEFAULT_POLICY, "high", 5)).toEqual({ depth: "high", roles: ["security", "side-effects", "test-strength"], reason: "contract risk is high" });
-    expect(reviewersFor(DEFAULT_POLICY, "low", 140)).toEqual({
+    expect(reviewersFor(DEFAULT_POLICY, "high", 5)).toMatchObject({ depth: "high", roles: ["security", "side-effects", "test-strength"], reason: "contract risk is high" });
+    expect(reviewersFor(DEFAULT_POLICY, "low", 140)).toMatchObject({
       depth: "high",
       roles: ["security", "side-effects", "test-strength"],
       reason: "diff is 140 KB, over the 100 KB large-change limit",
@@ -101,5 +101,10 @@ describe("how much checking a change gets", () => {
     expect(reviewersFor(p, "low", 21).depth).toBe("high");
     expect(() => parsePolicy("policy: 1\nverification:\n  high: [vibes]\n")).toThrow(PolicyParseError);
     expect(() => parsePolicy("policy: 1\nverification:\n  extra: []\n")).toThrow(PolicyParseError);
+    expect(parsePolicy("policy: 1\nverification:\n  council:\n    seats: 2\n    models: [claude-opus-5-5, claude-sonnet-5-5]\n").verification.council).toEqual({
+      seats: 2,
+      models: ["claude-opus-5-5", "claude-sonnet-5-5"],
+    });
+    expect(() => parsePolicy("policy: 1\nverification:\n  council:\n    seats: 9\n")).toThrow(PolicyParseError);
   });
 });

@@ -21,6 +21,10 @@ verification:
   medium: []
   high: [security, side-effects, test-strength]
   largeDiffKb: 100
+  # The side-effects risk call is made by independent seats; the strictest call wins.
+  council:
+    seats: 3
+    models: []     # cycled across seats; empty = the default model for each
 
 needsPerson:
   paths: []        # extra globs, e.g. ["src/pricing/**"]

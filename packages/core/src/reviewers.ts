@@ -49,12 +49,20 @@ export interface SpecialistReview {
   role: ReviewerRole;
   model: string;
   findings: SpecialistFinding[];
+  votes?: { seat: number; model: string; tier: z.infer<typeof RiskTier> }[];
 }
+
+/** Seats for the side-effects council (see the policy's verification.council). */
+export interface Council {
+  seats: number;
+  models: string[];
+}
+const ORDER = { low: 0, medium: 1, high: 2 } as const;
 
 const PREFIX: Record<ReviewerRole, string> = { security: "X", "side-effects": "E", "test-strength": "W" };
 
 /** Run the parallel specialists (security, side-effects) against the shared change context. */
-export async function runParallelSpecialists(roles: ReviewerRole[], context: string, opts?: LlmOptions) {
+export async function runParallelSpecialists(roles: ReviewerRole[], context: string, opts?: LlmOptions, council: Council = { seats: 1, models: [] }) {
   const calls = roles
     .filter((r) => r !== "test-strength")
     .map(async (role) => {
@@ -68,9 +76,24 @@ export async function runParallelSpecialists(roles: ReviewerRole[], context: str
         }));
         return { review: { role, model, findings } as SpecialistReview, usage };
       }
-      const { data, model, usage } = await structuredCall(SideEffectsOutput, { system, user: context }, opts);
+      // Independent seats: same question, separate calls, no seat sees another's answer.
+      const seats = await Promise.all(
+        Array.from({ length: Math.max(1, council.seats) }, (_, i) => {
+          const m = council.models.length ? council.models[i % council.models.length] : undefined;
+          return structuredCall(SideEffectsOutput, { system, user: context }, m ? { ...opts, model: m } : opts);
+        }),
+      );
+      const usage = seats.reduce((a, s) => ({ inputTokens: a.inputTokens + s.usage.inputTokens, outputTokens: a.outputTokens + s.usage.outputTokens }), { inputTokens: 0, outputTokens: 0 });
+      const tier = seats.map((s) => s.data.tier).reduce((a, b) => (ORDER[b] > ORDER[a] ? b : a));
+      const data = {
+        tier,
+        reasons: [...new Set(seats.flatMap((s) => s.data.reasons))],
+        blastRadius: [...new Set(seats.flatMap((s) => s.data.blastRadius))],
+      };
       const findings = data.reasons.map((text, i) => ({ id: `${PREFIX["side-effects"]}${i + 1}`, severity: "note" as const, text }));
-      return { review: { role, model, findings } as SpecialistReview, usage, sideEffects: data };
+      const votes = seats.map((s, i) => ({ seat: i + 1, model: s.model, tier: s.data.tier }));
+      const review: SpecialistReview = { role, model: seats[0]!.model, findings, ...(seats.length > 1 ? { votes } : {}) };
+      return { review, usage, sideEffects: data };
     });
   return Promise.all(calls);
 }

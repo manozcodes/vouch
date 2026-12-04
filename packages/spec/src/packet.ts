@@ -80,6 +80,8 @@ export const SpecialistReview = z.object({
   model: z.string(),
   /** Ids: X1… security, E1… side effects, W1… test strength. */
   findings: z.array(z.object({ id: z.string(), severity: z.enum(["blocking", "note"]), text: z.string() })),
+  /** Side effects only: each independent seat's risk call, in seat order. The strictest wins. */
+  votes: z.array(z.object({ seat: z.number().int().positive(), model: z.string(), tier: RiskTier })).optional(),
 });
 export type SpecialistReview = z.infer<typeof SpecialistReview>;
 

@@ -69,6 +69,16 @@ export const MergePolicy = z
         medium: z.array(ReviewerRole).default([]),
         high: z.array(ReviewerRole).default(["security", "side-effects", "test-strength"]),
         largeDiffKb: z.number().positive().default(100),
+        /**
+         * The side-effects reviewer's risk call, made by several independent seats that never
+         * see each other's answer; the strictest call wins. One reviewer's risk call varies from
+         * run to run; independent seats make the decision steadier. `models` cycles across seats
+         * (e.g. different model families); empty means the default model for every seat.
+         */
+        council: z
+          .object({ seats: z.number().int().min(1).max(5).default(3), models: z.array(z.string().min(1)).default([]) })
+          .strict()
+          .prefault({}),
       })
       .strict()
       .prefault({}),
@@ -110,12 +120,16 @@ export function parsePolicy(yamlText: string): MergePolicy {
  * up front: the contract's declared risk and the size of the diff. Simple changes get the
  * verifier alone; high-risk or large changes get the whole team.
  */
-export function reviewersFor(policy: MergePolicy, risk: RiskTier, diffKb: number): { depth: RiskTier; roles: ReviewerRole[]; reason: string } {
+export function reviewersFor(
+  policy: MergePolicy,
+  risk: RiskTier,
+  diffKb: number,
+): { depth: RiskTier; roles: ReviewerRole[]; reason: string; council: { seats: number; models: string[] } } {
   const v = policy.verification;
   const large = diffKb > v.largeDiffKb;
   const depth: RiskTier = large ? "high" : risk;
   const reason = large ? `diff is ${Math.round(diffKb)} KB, over the ${v.largeDiffKb} KB large-change limit` : `contract risk is ${risk}`;
-  return { depth, roles: [...new Set(v[depth])], reason };
+  return { depth, roles: [...new Set(v[depth])], reason, council: v.council };
 }
 
 /** Recorded in the Proof Packet. */
