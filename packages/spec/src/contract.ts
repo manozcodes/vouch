@@ -55,6 +55,12 @@ export const IntentContract = z.object({
   criteria: z.array(Criterion).min(1),
   source: ContractSource.optional(),
   /**
+   * The person's own words, exactly as they asked (title, body and their answers to the
+   * interview). Criteria are a paraphrase; this is what they paraphrase. Passed verbatim to the
+   * verifier and to coding agents, so nothing is lost between the person and the work.
+   */
+  request: z.string().max(20_000).optional(),
+  /**
    * The least review this work gets, whatever the merge policy allows: "always" means a person
    * approves every change, "sample" rules out auto-merge. It can only make the policy stricter.
    */

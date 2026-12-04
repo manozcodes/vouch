@@ -252,7 +252,9 @@ The model defaults to `claude-opus-5-5` at `high` effort. Override it with `--mo
 
 ## Contract format
 
-`.vouch/intents/<id>.md`: YAML frontmatter (`vouch`, `id`, `title`, `intent`, `risk`, `scope.allow/deny`, `limits`, `criteria[]`, `source`) followed by a markdown body for context.
+`.vouch/intents/<id>.md`: YAML frontmatter (`vouch`, `id`, `title`, `intent`, `risk`, `scope.allow/deny`, `limits`, `criteria[]`, `source`, `request`, `review`) followed by a markdown body for context.
+
+`request` keeps the person's own words, exactly as they asked (with their answers to `vouch new`'s questions). Criteria are a paraphrase, and paraphrases lose detail, so the verifier also checks the change against the request itself and the packet says whether it *matches*, *partly matches* or *diverges* (a divergence needs a person). Coding agents get the words through `vouch_get_contract` too. Editing the request in a PR is flagged like any other contract edit.
 
 ## How the verdict is decided
 

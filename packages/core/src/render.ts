@@ -63,6 +63,16 @@ export function renderPacketMarkdown(packet: ProofPacket, contract: IntentContra
   const esc = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
   const { risk, scope, criteria } = packet;
   const lines: string[] = [...renderOutcomeHeadline(packet, contract.title), packet.summary, ""];
+  const im = packet.intentMatch;
+  if (im && im.status !== "no-request") {
+    const label = { matches: "✅ matches", partial: "🟡 partly matches", diverges: "⚠️ diverges from" }[im.status];
+    lines.push(`**What was asked:** the change ${label} the original request. ${im.note}`, "");
+  }
+  if (contract.request) {
+    // The person's words can contain anything; a fence that can't be closed early keeps them inert.
+    const tick = "`".repeat(Math.max(3, ...[...contract.request.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+    lines.push(...fold("<b>Original request</b> (verbatim)", [tick + "text", contract.request, tick], im?.status === "diverges"));
+  }
 
   // Contract edits can loosen the rules: always shown, never folded away.
   if (packet.contractCheck?.status === "changed") {
