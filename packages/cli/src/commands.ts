@@ -61,7 +61,8 @@ export const POLICY_TEMPLATE = `# Vouch merge policy. Read from the target branc
 # dependencies, vouch-config, removed-exports, blast-radius.
 policy: 1
 
-# shadow: the PR comment says what Vouch would decide; nothing is gated.
+# shadow: the PR comment says what Vouch would decide, but doesn't enforce it; the
+#         Action's fail-on input still fails the check on a failing verdict.
 # live:   the Vouch check fails on "needs-you" until a member approves the PR's latest commit.
 #         Make the check required (instead of required approvals) and turn on auto-merge.
 mode: shadow
