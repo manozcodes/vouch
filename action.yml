@@ -91,6 +91,7 @@ runs:
     - name: Run Vouch
       id: run
       shell: bash
+      # Underscores only: bash doesn't pass on variables with a hyphen in the name.
       env:
         INPUT_TASK: ${{ inputs.task }}
         INPUT_DECISION: ${{ inputs.decision }}
@@ -99,15 +100,15 @@ runs:
         # The OAuth token wins when given: the claude-code backend removes any API key from the CLI's environment.
         VOUCH_BACKEND: ${{ inputs.claude-code-oauth-token != '' && 'claude-code' || 'api' }}
         INPUT_CONTRACT: ${{ inputs.contract }}
-        INPUT_FAIL-ON: ${{ inputs.fail-on }}
-        INPUT_REQUIRE-CONTRACT: ${{ inputs.require-contract }}
-        INPUT_NEW-CONTRACT: ${{ inputs.new-contract }}
-        INPUT_SUGGEST-TESTS: ${{ inputs.suggest-tests }}
-        INPUT_TEST-RESULTS: ${{ inputs.test-results }}
-        INPUT_MAX-DIFF-KB: ${{ inputs.max-diff-kb }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_REQUIRE_CONTRACT: ${{ inputs.require-contract }}
+        INPUT_NEW_CONTRACT: ${{ inputs.new-contract }}
+        INPUT_SUGGEST_TESTS: ${{ inputs.suggest-tests }}
+        INPUT_TEST_RESULTS: ${{ inputs.test-results }}
+        INPUT_MAX_DIFF_KB: ${{ inputs.max-diff-kb }}
         INPUT_COMMENT: ${{ inputs.comment }}
-        INPUT_COMMENT-AUTHOR: ${{ inputs.comment-author }}
+        INPUT_COMMENT_AUTHOR: ${{ inputs.comment-author }}
         INPUT_MODEL: ${{ inputs.model }}
         INPUT_EFFORT: ${{ inputs.effort }}
-        INPUT_GITHUB-TOKEN: ${{ inputs.github-token }}
+        INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
       run: '"${{ github.action_path }}/node_modules/.bin/tsx" "${{ github.action_path }}/packages/cli/src/action-main.ts"'

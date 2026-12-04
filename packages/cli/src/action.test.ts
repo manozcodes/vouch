@@ -294,6 +294,18 @@ describe("runAction", () => {
 });
 
 describe("action.yml", () => {
+  it("passes every input under an underscore name, and Vouch reads both spellings", () => {
+    const yml = readFileSync(new URL("../../../action.yml", import.meta.url), "utf8");
+    const names = [...yml.matchAll(/^\s+(INPUT_[A-Z0-9_-]+):/gm)].map((m) => m[1]!);
+    expect(names).toContain("INPUT_GITHUB_TOKEN");
+    expect(names.filter((n) => n.includes("-"))).toEqual([]);
+    // On the Ubuntu runner, hyphenated names never reached Vouch (PR #3's first run had no token).
+    const env = readActionEnv({ INPUT_GITHUB_TOKEN: "t", INPUT_FAIL_ON: "attention", INPUT_COMMENT_AUTHOR: "bot" });
+    expect(env.token).toBe("t");
+    expect(env.inputs).toMatchObject({ failOn: "attention", commentAuthor: "bot" });
+    expect(readActionEnv({ "INPUT_GITHUB-TOKEN": "t2" }).token).toBe("t2");
+  });
+
   it("runs on the Claude plan when given an OAuth token, and on the API otherwise", () => {
     const yml = readFileSync(new URL("../../../action.yml", import.meta.url), "utf8");
     expect(yml).toContain("  claude-code-oauth-token:\n");
