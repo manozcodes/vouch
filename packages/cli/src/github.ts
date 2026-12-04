@@ -9,7 +9,16 @@ export class GitHubApi {
     readonly repository: string,
     private readonly token: string,
     private readonly fetchImpl: typeof fetch = fetch,
+    /**
+     * Branches this client may write to. GitHub can't scope a token to one branch (contents:
+     * write covers the default branch too), so the limit is enforced here as well.
+     */
+    private readonly writable: readonly string[] = [],
   ) {}
+
+  private assertWritable(branch: string): void {
+    if (!this.writable.includes(branch)) throw new Error(`Vouch refuses to write to branch "${branch}" (allowed: ${this.writable.join(", ") || "none"})`);
+  }
 
   async call<T = unknown>(method: string, path: string, body?: unknown): Promise<{ status: number; data: T }> {
     const res = await this.fetchImpl(`${this.apiUrl}/repos/${this.repository}${path}`, {
@@ -56,6 +65,7 @@ export class GitHubApi {
 
   /** Create or update a file. Returns false on a write conflict (someone else wrote first). */
   async putFile(path: string, branch: string, text: string, message: string, sha?: string): Promise<boolean> {
+    this.assertWritable(branch);
     const r = await this.call("PUT", `/contents/${encodePath(path)}`, {
       message,
       branch,
@@ -69,6 +79,7 @@ export class GitHubApi {
 
   /** Make sure a branch exists. A new one starts as an orphan with only a README: it shares no history with the code. */
   async ensureOrphanBranch(branch: string, readme: string): Promise<void> {
+    this.assertWritable(branch);
     const r = await this.call("GET", `/git/ref/heads/${encodeURIComponent(branch)}`);
     if (r.status === 200) return;
     if (r.status !== 404) throw new Error(`Looking up branch ${branch} failed: ${r.status}`);
@@ -77,6 +88,21 @@ export class GitHubApi {
     const made = await this.call("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha: commit.sha });
     // 422: another run created it meanwhile, which is fine.
     if (made.status >= 300 && made.status !== 422) throw new Error(`Creating branch ${branch} failed: ${made.status}`);
+  }
+
+  /** Create a branch at `sha`. Returns false if it already exists. */
+  async createBranch(branch: string, sha: string): Promise<boolean> {
+    this.assertWritable(branch);
+    const r = await this.call("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha });
+    if (r.status === 422) return false;
+    if (r.status >= 300) throw new Error(`Creating ${branch} failed: ${r.status}`);
+    return true;
+  }
+
+  /** Move a branch to `sha`, discarding what was on it. */
+  async resetBranch(branch: string, sha: string): Promise<void> {
+    this.assertWritable(branch);
+    await this.ok("PATCH", `/git/refs/heads/${encodeURIComponent(branch)}`, { sha, force: true });
   }
 
   /** All pages of a list endpoint (up to `maxPages` of 100). */

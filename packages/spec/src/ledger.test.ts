@@ -69,6 +69,7 @@ describe("judging decisions against what happened", () => {
       outcome(5, "merged", { headSha: "f1na100" }),
     ];
     const j = judge(events);
+    expect(ledgerStats(events).unscored).toBe(1); // PR 5: merged a commit Vouch never decided
     expect(j.map((x) => [x.decision.pr, x.right])).toEqual([
       [1, true],
       [2, false],
