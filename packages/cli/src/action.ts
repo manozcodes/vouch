@@ -62,7 +62,12 @@ export interface ActionEnv {
 
 /** Read the Action's environment (inputs arrive as INPUT_<NAME>). */
 export function readActionEnv(env: NodeJS.ProcessEnv = process.env): ActionEnv {
-  const input = (name: string) => env[`INPUT_${name.toUpperCase().replace(/ /g, "_")}`]?.trim() || undefined;
+  // action.yml passes INPUT_FAIL_ON (bash drops variable names with a hyphen); GitHub's own
+  // convention for JavaScript actions is INPUT_FAIL-ON. Accept both.
+  const input = (name: string) => {
+    const key = `INPUT_${name.toUpperCase().replace(/ /g, "_")}`;
+    return (env[key.replace(/-/g, "_")] ?? env[key])?.trim() || undefined;
+  };
   let pr: number | undefined;
   let headSha: string | undefined;
   let headRef: string | undefined;
@@ -309,6 +314,7 @@ export async function runAction(env: ActionEnv, makeCtx: (llm: Ctx["llm"]) => Ct
   }
 
   if (env.stepSummary) appendFileSync(env.stepSummary, `${markdown}\n`);
+  if (env.inputs.comment && env.pr && !env.token) log('::warning title=Vouch::No github-token reached Vouch, so the Proof Packet is only in the job summary');
   if (env.inputs.comment && env.pr && env.token) {
     try {
       // The record goes first, so truncation can't drop it, and look-alikes in the packet text
