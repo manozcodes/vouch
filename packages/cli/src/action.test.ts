@@ -221,6 +221,13 @@ describe("runAction", () => {
       ...over,
     });
     const liveEnv = (over: Partial<ActionEnv> = {}): ActionEnv => ({ ...env(), headSha: HEAD, eventName: "pull_request", ...over });
+    /** A high-risk contract gets the specialist team: verifier, security, side effects, test strength. */
+    const team = (tier: string) => [
+      proven(tier),
+      { findings: [] },
+      { tier, reasons: [], blastRadius: [] },
+      { criteria: [{ id: "AC1", provesIt: true, why: "asserts 2" }] },
+    ];
 
     it("in shadow mode reports the decision, whatever fail-on says", async () => {
       onBase("low", "shadow");
@@ -267,9 +274,9 @@ describe("runAction", () => {
 
     it("in live mode the policy decides the check, and a member's approval of this commit clears it", async () => {
       onBase("high", "live");
-      expect(await runAction(liveEnv({ inputs: { ...env().inputs, failOn: "never" } }), ctxFor(fakeModel(proven("high"))), github().impl)).toBe(1);
-      expect(await runAction(liveEnv(), ctxFor(fakeModel(proven("high"))), github([approval()]).impl)).toBe(0);
-      expect(await runAction(liveEnv(), ctxFor(fakeModel(proven("high"))), github([approval({ commit_id: "old" })]).impl)).toBe(1);
+      expect(await runAction(liveEnv({ inputs: { ...env().inputs, failOn: "never" } }), ctxFor(fakeModel(...team("high"))), github().impl)).toBe(1);
+      expect(await runAction(liveEnv(), ctxFor(fakeModel(...team("high"))), github([approval()]).impl)).toBe(0);
+      expect(await runAction(liveEnv(), ctxFor(fakeModel(...team("high"))), github([approval({ commit_id: "old" })]).impl)).toBe(1);
     });
 
     it("live sample and auto decisions pass the check", async () => {

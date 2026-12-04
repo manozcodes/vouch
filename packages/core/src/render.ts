@@ -196,8 +196,9 @@ export function renderPacketMarkdown(packet: ProofPacket, contract: IntentContra
     );
   }
 
+  const checked = packet.checks ? ` · checked by the verifier${packet.checks.roles.length ? ` + ${packet.checks.roles.join(", ")}` : ""} (${packet.checks.reason})` : "";
   const tokens = packet.cost ? ` · ${packet.cost.inputTokens.toLocaleString("en-US")} in / ${packet.cost.outputTokens.toLocaleString("en-US")} out tokens` : "";
-  lines.push(`<sub>Vouch ${packet.vouch} · contract \`${packet.contractId}\` · verifier ${packet.verifier.model}${tokens}</sub>`);
+  lines.push(`<sub>Vouch ${packet.vouch} · contract \`${packet.contractId}\` · verifier ${packet.verifier.model}${checked}${tokens}</sub>`);
   return lines.join("\n");
 }
 

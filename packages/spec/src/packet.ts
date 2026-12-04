@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { RiskTier, SPEC_VERSION } from "./contract.ts";
 import { OutcomeResult } from "./policy.ts";
+import { ReviewerRole } from "./roles.ts";
 
 /**
  * proven   – a test in or touched by the change directly exercises the criterion
@@ -74,10 +75,6 @@ export const SuggestedTest = z.object({
 });
 export type SuggestedTest = z.infer<typeof SuggestedTest>;
 
-/** Specialist reviewers that can run alongside the main verifier, each with one job. */
-export const ReviewerRole = z.enum(["security", "side-effects", "test-strength"]);
-export type ReviewerRole = z.infer<typeof ReviewerRole>;
-
 export const SpecialistReview = z.object({
   role: ReviewerRole,
   model: z.string(),
@@ -118,6 +115,8 @@ export const ProofPacket = z.object({
    * what the criteria paraphrase? "no-request" when the contract has none.
    */
   intentMatch: z.object({ status: z.enum(["matches", "partial", "diverges", "no-request"]), note: z.string() }).optional(),
+  /** How much checking this change got, and why (see reviewersFor). */
+  checks: z.object({ depth: RiskTier, roles: z.array(ReviewerRole), reason: z.string() }).optional(),
   /** What the specialist reviewers found, one entry per reviewer that ran. */
   reviews: z.array(SpecialistReview).optional(),
   /** Model use for this packet (verifier plus any drafted tests). `usd` only when the price is known. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_POLICY, decideOutcome, parsePolicy, PolicyParseError, type OutcomeInput } from "./policy.ts";
+import { DEFAULT_POLICY, decideOutcome, parsePolicy, PolicyParseError, reviewersFor, type OutcomeInput } from "./policy.ts";
 
 const clean: OutcomeInput = {
   verdict: "pass",
@@ -16,7 +16,13 @@ const clean: OutcomeInput = {
 
 describe("merge policy file", () => {
   it("defaults to shadow mode with no extra rules", () => {
-    expect(DEFAULT_POLICY).toEqual({ policy: 1, mode: "shadow", needsPerson: { paths: [], blastRadius: 10 }, override: [] });
+    expect(DEFAULT_POLICY).toEqual({
+      policy: 1,
+      mode: "shadow",
+      verification: { low: [], medium: [], high: ["security", "side-effects", "test-strength"], largeDiffKb: 100 },
+      needsPerson: { paths: [], blastRadius: 10 },
+      override: [],
+    });
     expect(parsePolicy("policy: 1\nmode: live\n").mode).toBe("live");
   });
 
@@ -74,5 +80,26 @@ describe("decideOutcome", () => {
     const o = decideOutcome({ ...clean, policy, dependencyFiles: ["pnpm-lock.yaml"] });
     expect(o.decision).toBe("auto");
     expect(o.overrides).toEqual([{ rule: "dependencies", reason: "Renovate PRs run the full test suite" }]);
+  });
+});
+
+describe("how much checking a change gets", () => {
+  it("scales the reviewers with the contract's risk, and treats a large diff as high risk", () => {
+    expect(reviewersFor(DEFAULT_POLICY, "low", 5)).toEqual({ depth: "low", roles: [], reason: "contract risk is low" });
+    expect(reviewersFor(DEFAULT_POLICY, "medium", 5).roles).toEqual([]);
+    expect(reviewersFor(DEFAULT_POLICY, "high", 5)).toEqual({ depth: "high", roles: ["security", "side-effects", "test-strength"], reason: "contract risk is high" });
+    expect(reviewersFor(DEFAULT_POLICY, "low", 140)).toEqual({
+      depth: "high",
+      roles: ["security", "side-effects", "test-strength"],
+      reason: "diff is 140 KB, over the 100 KB large-change limit",
+    });
+  });
+
+  it("is set per team in policy.yml, with unknown reviewers rejected", () => {
+    const p = parsePolicy("policy: 1\nverification:\n  medium: [security]\n  largeDiffKb: 20\n");
+    expect(reviewersFor(p, "medium", 5).roles).toEqual(["security"]);
+    expect(reviewersFor(p, "low", 21).depth).toBe("high");
+    expect(() => parsePolicy("policy: 1\nverification:\n  high: [vibes]\n")).toThrow(PolicyParseError);
+    expect(() => parsePolicy("policy: 1\nverification:\n  extra: []\n")).toThrow(PolicyParseError);
   });
 });
