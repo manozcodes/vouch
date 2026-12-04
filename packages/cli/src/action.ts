@@ -280,6 +280,12 @@ export async function runAction(env: ActionEnv, makeCtx: (llm: Ctx["llm"]) => Ct
       if (checked.success) appendFileSync(env.outputFile, `decision=${JSON.stringify(checked.data)}\n`);
       else log(`::warning title=Vouch ledger::not recording this decision: ${checked.error.issues[0]?.message ?? "invalid"}`);
     }
+    if (o?.mode === "shadow") {
+      // Shadow: the check is neutral. The packet says what Vouch would decide; nothing fails
+      // until the team goes live, so trying Vouch never blocks a PR.
+      if (code !== 0) log(`::notice title=Vouch::Shadow mode: the verdict is ${packet.verdict} and Vouch would say ${o.decision}, but the check isn't enforced yet.`);
+      code = 0;
+    }
     if (o?.mode === "live") {
       // Live: the merge policy decides the check (fail-on doesn't apply). A person's approval of
       // this commit clears "needs you"; without one the check stays red.

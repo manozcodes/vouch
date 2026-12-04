@@ -156,7 +156,7 @@ describe("runAction", () => {
     expect(JSON.parse(gh.calls.at(-1)!.body!).body).toContain("— T 2-b");
   });
 
-  it("verifies against origin/<base>, posts the packet, and gates on the verdict", async () => {
+  it("verifies against origin/<base>, posts the packet, and in shadow mode (the default) never fails the check", async () => {
     write(
       root,
       ".vouch/intents/1-a.md",
@@ -168,7 +168,8 @@ describe("runAction", () => {
       summary: "Bumps a.",
     });
     const gh = fakeGitHub();
-    expect(await runAction(env(), ctxFor(fakeModel(verdict("unproven", "high"))), gh.impl)).toBe(1);
+    // No policy file: the defaults apply, which are shadow mode. A failing verdict is reported, not enforced.
+    expect(await runAction(env(), ctxFor(fakeModel(verdict("unproven", "high"))), gh.impl)).toBe(0);
     const posted = JSON.parse(gh.calls.at(-1)!.body!).body as string;
     // The decision leads; the verdict is the first fact under it.
     expect(posted).toContain("## 🔴 Needs you — Bump a");
@@ -176,7 +177,8 @@ describe("runAction", () => {
     expect(posted).toMatch(/\*\*Why a person:\*\* verdict is fail \(unproven criteria: AC1/);
     expect(readFileSync(summary, "utf8")).toContain("⛔ Not vouched");
 
-    expect(await runAction(env({ failOn: "never" }), ctxFor(fakeModel(verdict("unproven", "high"))), fakeGitHub().impl)).toBe(0);
+    expect(posted).toContain("<sub>Shadow mode: what Vouch would decide. Nothing is enforced yet: the check passes either way.</sub>");
+    expect(await runAction(env({ failOn: "attention" }), ctxFor(fakeModel(verdict("unproven", "high"))), fakeGitHub().impl)).toBe(0);
   });
 
   describe("merge policy", () => {
@@ -220,7 +222,7 @@ describe("runAction", () => {
     });
     const liveEnv = (over: Partial<ActionEnv> = {}): ActionEnv => ({ ...env(), headSha: HEAD, eventName: "pull_request", ...over });
 
-    it("in shadow mode reports the decision and keeps gating on fail-on", async () => {
+    it("in shadow mode reports the decision, whatever fail-on says", async () => {
       onBase("low", "shadow");
       const gh = github();
       expect(await runAction(liveEnv(), ctxFor(fakeModel(proven("low"))), gh.impl)).toBe(0);
@@ -230,6 +232,7 @@ describe("runAction", () => {
       // The record comes first; the look-alike in the model-written summary is defused.
       expect(posted.split("\n")[1]).toBe(`<!-- vouch-outcome {"decision":"sample","mode":"shadow","headSha":"${HEAD}"} -->`);
       expect(posted.match(/<!-- vouch-outcome/g)).toHaveLength(1);
+      expect(await runAction(liveEnv({ inputs: { ...env().inputs, failOn: "attention" } }), ctxFor(fakeModel(proven("high"))), github().impl)).toBe(0);
     });
 
     it("outputs the decision for the ledger job, with the agent that wrote the PR", async () => {

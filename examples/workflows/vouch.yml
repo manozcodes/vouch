@@ -39,7 +39,8 @@ jobs:
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           # Or, in a repository you own, your Claude plan (token from `claude setup-token`):
           # claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          fail-on: fail # or "attention" to gate harder, "never" to only comment
+          # The merge policy (.vouch/policy.yml) decides this check: shadow mode never fails
+          # it, live mode fails "needs-you" until a member approves.
           suggest-tests: "true" # draft tests for unproven criteria
 
   # Records the decision on the vouch-ledger branch. Write access lives in this job, which
