@@ -238,6 +238,7 @@ export async function runAction(env: ActionEnv, makeCtx: (llm: Ctx["llm"]) => Ct
     const { packet, exitCode, usage, mergeBase } = await verify(ctx, {
       ...(env.inputs.contract ? { contract: env.inputs.contract } : {}),
       ...(env.baseRef ? { base: `origin/${env.baseRef}` } : {}),
+      ...(env.headRef ? { branch: env.headRef } : {}),
       testContextKb: 24,
       json: false,
       failOn: env.inputs.failOn,

@@ -319,6 +319,11 @@ export interface VerifyOptions {
   testResults?: string[];
   /** Refuse diffs larger than this (KB) before any model call. Default 300. */
   maxDiffKb?: number;
+  /**
+   * The branch name to match contracts against. CI checks out a detached merge commit, where git
+   * can't tell the branch, so the Action passes the PR's head branch here.
+   */
+  branch?: string;
 }
 
 /** Read JUnit XML from files or folders (searched recursively for *.xml). */
@@ -347,7 +352,7 @@ export async function verify(
   // The working copy says *which* contract; the target branch says *what it says*. A change
   // can't loosen its own contract, conventions or ecosystem packs (they're read from `base`).
   const trusted = trustedConfig(repo, base);
-  const { path } = pickContract(repo, opts.contract);
+  const { path } = pickContract(repo, opts.contract, opts.branch);
   const { contract, check } = trusted.contract(path);
   const { mergeBase, diff } = repo.changeSince(base);
   if (!diff.trim()) throw new Error(`No changes since ${base} (merge-base ${mergeBase.slice(0, 8)}) to verify`);
@@ -420,7 +425,7 @@ export async function verify(
 }
 
 /** The contract to verify: explicit path or id, else the only one, else the one named in the branch. */
-export function pickContract(repo: LocalRepo, ref?: string): { contract: IntentContract; path: string } {
+export function pickContract(repo: LocalRepo, ref?: string, branchName?: string): { contract: IntentContract; path: string } {
   const all = repo.contracts();
   let path: string | undefined;
   if (ref) {
@@ -438,7 +443,7 @@ export function pickContract(repo: LocalRepo, ref?: string): { contract: IntentC
   } else if (all.length === 0) {
     throw new Error(`No contracts in ${INTENTS_DIR}/. Create one with: vouch new`);
   } else {
-    const branch = repo.branch() ?? "";
+    const branch = branchName ?? repo.branch() ?? "";
     const named = all.filter((p) => {
       const id = p.split("/").pop()!.replace(/\.md$/, "");
       const num = /^(\d+)-/.exec(id)?.[1];
