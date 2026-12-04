@@ -279,6 +279,15 @@ export async function runAction(env: ActionEnv, makeCtx: (llm: Ctx["llm"]) => Ct
           ...(env.headRef ? { headRef: env.headRef } : {}),
         }),
         usage: { ...usage, model: packet.verifier.model },
+        ...(packet.checks
+          ? {
+              checks: {
+                depth: packet.checks.depth,
+                roles: packet.checks.roles,
+                ...(packet.reviews?.find((r) => r.role === "side-effects")?.votes ? { seats: packet.reviews.find((r) => r.role === "side-effects")!.votes!.length } : {}),
+              },
+            }
+          : {}),
       };
       const checked = DecisionEvent.safeParse(event);
       if (checked.success) appendFileSync(env.outputFile, `decision=${JSON.stringify(checked.data)}\n`);

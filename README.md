@@ -307,7 +307,7 @@ The workflow from `vouch init --action` keeps an append-only record on a `vouch-
 
 A decision that said a PR could merge (auto or sample) is **right** if the PR merged and nothing went wrong within 7 days. After 20 such decisions with at least 95% right, the daily job opens a PR that switches `mode: shadow` to `mode: live`. A person merges it; Vouch never does.
 
-`vouch ledger` prints the numbers, by agent too, from your clone (no token, no model calls).
+`vouch ledger` prints the numbers, by agent and by checking setup (verifier only, verifier plus which reviewers, how many council seats), from your clone (no token, no model calls). Each decision line records the checks it rested on, so your own history shows which setups get it right, and whether the extra reviewers earn their cost.
 
 The verify job only has read access and comment rights. Writing the ledger happens in a separate `ledger` job that has `contents: write` but never checks out or runs the PR's code, and Vouch refuses to write to any branch except `vouch-ledger` and `vouch/go-live`. GitHub can't scope a token to one branch, so protect your default branch with a ruleset as well. A settled PR whose merged commit Vouch never decided (a cancelled run, or a push after the last check) is counted as *unscored*, never as right. If the team closes the go-live PR, Vouch doesn't ask again until it's reopened or the `vouch/go-live` branch is deleted. On PRs from forks GitHub hands out a read-only token, so those decisions are skipped with a warning; the ledger never fails a PR.
 

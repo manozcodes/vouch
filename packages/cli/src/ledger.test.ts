@@ -317,6 +317,7 @@ describe("vouch ledger", () => {
     git(root, "checkout", "-q", "main");
     expect(await main(["ledger"], ctx)).toBe(0);
     expect(out.at(-1)).toContain("1 of 1 settled");
+    expect(out.at(-1)).toContain("| not recorded | 1 | 100% |");
     expect(log.at(-1)).toContain("1 line(s) skipped");
   });
 });
