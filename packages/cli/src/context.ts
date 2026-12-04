@@ -63,9 +63,15 @@ export async function withProgress<T>(ctx: Ctx, label: string, work: () => Promi
 }
 
 /** One line of what a run used. API runs show an approximate price at Opus 5.5 list rates (USD per million tokens). */
+/** Approximate API cost in USD, or undefined when it isn't billed as API credits or the price isn't known. */
+export function estimateUsd(usage: { inputTokens: number; outputTokens: number }, model: string, backend: Backend = "api"): number | undefined {
+  if (backend === "claude-code" || !model.startsWith("claude-opus-5")) return undefined;
+  return (usage.inputTokens * 4 + usage.outputTokens * 20) / 1e6;
+}
+
 export function costLine(usage: { inputTokens: number; outputTokens: number }, model: string, backend: Backend = "api"): string {
   const tokens = `${usage.inputTokens.toLocaleString()} in / ${usage.outputTokens.toLocaleString()} out tokens (${model})`;
   if (backend === "claude-code") return `${tokens} · on your Claude plan via Claude Code, no API credits`;
-  const usd = (usage.inputTokens * 4 + usage.outputTokens * 20) / 1e6;
-  return `${tokens}${model.startsWith("claude-opus-5") ? ` · ~$${usd.toFixed(3)}` : ""}`;
+  const usd = estimateUsd(usage, model, backend);
+  return `${tokens}${usd !== undefined ? ` · ~$${usd.toFixed(3)}` : ""}`;
 }

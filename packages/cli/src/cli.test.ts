@@ -348,8 +348,9 @@ describe("vouch verify", () => {
 
     const md = h.out.join("\n");
     // The branch also edited its contract (appended "Edited."): judged against main's version, edit flagged.
-    expect(md).toContain("⚠️ Needs attention — Partial refunds");
-    expect(md).toContain("**⚠ Contract edited in this change.** Judged against the version on `main`");
+    expect(md).toContain("## 🔴 Needs you — Partial refunds");
+    expect(md).toContain("**⚠️ Needs attention** · Medium risk");
+    expect(md).toContain("<details open><summary><b>⚠ Contract edited in this change</b></summary>\n\nJudged against the version on `main`");
     expect(md).toContain("- context (the markdown body) rewritten");
     expect(md).toContain("**Risk: medium**\n- `R1` touches money");
     expect(md).toContain("- checkout totals");
@@ -383,6 +384,7 @@ describe("vouch verify", () => {
     expect(log).toContain("skipped ../escape.test.ts: outside the repository");
     const md = h.out.join("\n");
     expect(md).toContain("**Missing tests:** 3 drafted"); // all AC1 drafts are shown; AC9 isn't a gap
+    expect(md).toContain("<details><summary><b>Missing tests</b>: 3 drafted · 1 manual check</summary>");
     expect(md).not.toContain("test/other.test.ts");
     expect(md).toContain("**AC1:** 1. Open an order 2. Refund one item");
   });

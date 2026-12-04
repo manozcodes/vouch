@@ -77,7 +77,7 @@ export type SuggestedTest = z.infer<typeof SuggestedTest>;
 export const Verdict = z.enum(["pass", "attention", "fail"]);
 export type Verdict = z.infer<typeof Verdict>;
 
-/** Proof Packet: the evidence a human needs to own a change in ~60 seconds. */
+/** Proof Packet: the evidence a human needs to own a change, with the decision readable in 30 seconds. */
 export const ProofPacket = z.object({
   vouch: z.literal(SPEC_VERSION),
   contractId: z.string(),
@@ -101,6 +101,8 @@ export const ProofPacket = z.object({
   /** CI test results the packet took into account (vouch verify --test-results). */
   testRun: z.object({ passed: z.number(), failed: z.number(), skipped: z.number(), failing: z.array(z.string()) }).optional(),
   manualChecks: z.array(z.object({ criterionId: z.string(), steps: z.string() })).optional(),
+  /** Model use for this packet (verifier plus any drafted tests). `usd` only when the price is known. */
+  cost: z.object({ inputTokens: z.number().int().nonnegative(), outputTokens: z.number().int().nonnegative(), usd: z.number().nonnegative().optional() }).optional(),
   /** What the merge policy decides for this change (auto, sample or needs-you), and why. */
   outcome: OutcomeResult.optional(),
 });

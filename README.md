@@ -120,7 +120,7 @@ For your own local runs, add `--backend claude-code` (or set `VOUCH_BACKEND=clau
 
 Before verifying, Vouch computes the change's **impact** from the repository at the merge-base, with no model call. It finds the changed declarations and how many other shipped files reference them. It also records side-effect signals: package loading fields (`type`, `exports`, `main`…), removed exports, changed named literals such as `timeout: 30 → 60`, dependency and build changes, and sensitive paths. It also flags **merge duplicates**: imports or top-level declarations the change adds that the target branch's current tip already has in the same file. That happens when two PRs each pass on their own but break the build together. The verifier treats these as facts for its risk call, and the packet shows them under **Side-effect signals** and **Used elsewhere**.
 
-The interviewer always considers asking what existing behaviour must keep working. In the backtest, PRs were rolled back for side effects more often than for unmet criteria, which is also why the Proof Packet now leads with risk and what could break.
+The interviewer always considers asking what existing behaviour must keep working. In the backtest, PRs were rolled back for side effects more often than for unmet criteria, which is also why *What could break* is the first section of the Proof Packet.
 
 ## Use Vouch from your coding agent (MCP)
 
@@ -276,7 +276,9 @@ Rules that always need a person: `migrations`, `auth`, `payments`, `secrets`, `c
 
 **Vouch never merges anything.** It starts in `mode: shadow`, where the comment only says what it *would* decide. In `mode: live`, the Action's check fails on *needs-you* until a member approves the PR's latest commit (bots don't count; a new push needs a new approval). The approval re-check runs on `pull_request_review` with no model call. To let *auto* and *sample* PRs merge on their own, make the Vouch check required instead of requiring approvals, and turn on GitHub auto-merge (or have your agent run `gh pr merge --auto`).
 
-The policy is read from the target branch, so a PR that edits it is judged by the old one, and the edit itself needs a person. See [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next.
+The policy is read from the target branch, so a PR that edits it is judged by the old one, and the edit itself needs a person.
+
+**Reading a packet.** The top four lines are the decision, the facts (verdict, risk, criteria proven, files, cost), one line of why, and the verifier's two-sentence summary. Everything else is folded: *What could break*, *Criteria*, *Scope* and *Missing tests*. A section opens by itself when it holds the problem (high risk, a weak or unproven criterion, failing CI tests, a file outside scope). Contract edits and rules a team turned off are never folded away. On a PR the comment is updated in place on every push. See [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next.
 
 ### The ledger: does the policy get it right?
 
