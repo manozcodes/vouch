@@ -34,6 +34,10 @@ Decided December 2026. Items 8–17 are planned in detail after launch, once the
 | **v0.5** | Test-strength check: changed lines only, at most 20 broken versions, 5 minutes; a test that still passes against broken code proves nothing. Named `verify:` checks in `policy.yml`, run in CI or locally with `--run`. |
 | **v0.6** | `docs/accuracy.md` with a reproducible backtest, `@vouchdev/*` published on npm, the [going-public checklist](GOING-PUBLIC.md). **Launch.** |
 
+## Orchestration patterns (December 2026)
+
+Built from the patterns in [why-it-works.md](why-it-works.md), ahead of v0.4: the person's request kept verbatim and checked against; specialist reviewers (security, side-effects, test-strength); checking depth set by risk in `policy.yml`; a council of independent risk calls; `vouch verify --recheck`; `vouch rank` for best of N; lane checks across open PRs; lanes in contracts; and the ledger recording which checks each decision rested on. The test-strength reviewer covers part of v0.5's test-strength check with a model; v0.5 still adds the mutation-based check that runs the tests.
+
 ## After launch (to be planned with real data)
 
 8. Ask fewer interview questions
