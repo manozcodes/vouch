@@ -14,7 +14,10 @@ inputs:
     description: For ledger-append, the verify job's `decision` output.
     required: false
   anthropic-api-key:
-    description: Anthropic API key used by the verifier (task verify). Store it as a repository secret.
+    description: Anthropic API key used by the verifier (task verify). Store it as a repository secret. Recommended for team and shared repositories.
+    required: false
+  claude-code-oauth-token:
+    description: Instead of an API key, a token from `claude setup-token` for your own Claude Pro, Max, Ultra, Team or Enterprise plan. The verifier then runs through the Claude Code CLI on that plan, and any API key is ignored. Use it only for repositories you own; for shared repositories use an API key.
     required: false
   contract:
     description: Contract id or path in .vouch/intents/. Default - the only contract, or the one named in the branch.
@@ -77,6 +80,10 @@ runs:
       run: |
         corepack enable
         pnpm install --frozen-lockfile --prod=false --silent
+    - name: Install Claude Code
+      shell: bash
+      if: inputs.task == 'verify' && inputs.claude-code-oauth-token != ''
+      run: npm install -g --silent @anthropic-ai/claude-code@latest && claude --version
     - name: Fetch the base branch
       shell: bash
       if: inputs.task == 'verify' && github.base_ref != ''
@@ -88,7 +95,9 @@ runs:
         INPUT_TASK: ${{ inputs.task }}
         INPUT_DECISION: ${{ inputs.decision }}
         ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
-        VOUCH_BACKEND: api
+        CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-code-oauth-token }}
+        # The OAuth token wins when given: the claude-code backend removes any API key from the CLI's environment.
+        VOUCH_BACKEND: ${{ inputs.claude-code-oauth-token != '' && 'claude-code' || 'api' }}
         INPUT_CONTRACT: ${{ inputs.contract }}
         INPUT_FAIL-ON: ${{ inputs.fail-on }}
         INPUT_REQUIRE-CONTRACT: ${{ inputs.require-contract }}

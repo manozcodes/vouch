@@ -112,7 +112,7 @@ For your own local runs, add `--backend claude-code` (or set `VOUCH_BACKEND=clau
 - Needs Claude Code 2.1.280 or newer (`claude update`, or `npm i -g @anthropic-ai/claude-code@latest`) and a one-time `claude` login.
 - Run it from your own terminal. Claude Code refuses to start inside another Claude Code session, and Vouch respects that.
 - `ANTHROPIC_API_KEY` is removed from the child process, so the call can't silently bill API credits.
-- Personal use only. Anthropic doesn't allow products to offer claude.ai login to their users, so the GitHub Action and anything you ship use API keys (`--backend api`, the default).
+- Your own plan, for your own work. Anthropic doesn't allow products to offer claude.ai login to their users or to route requests through other people's plans, so Vouch never does: each person brings their own login or token. Anything you ship to others uses API keys (`--backend api`, the default).
 
 `verify` judges your work against the contract **as the target branch has it**. If your change also edits the contract, the edit is shown and flagged rather than applied, so a change (or an agent) can't loosen its own rules. The same goes for approved conventions, the profile and packs. Pass `--test-results <junit.xml or folder>` from your test run, and failed or skipped tests stop counting as proof. Diffs over `--max-diff-kb` (default 300) are refused before any model call.
 
@@ -209,7 +209,9 @@ A PR in a repository with no contracts gets a short note and passes, unless `req
 - `max-diff-kb`: skip huge PRs.
 - `comment-author`: if you pass your own token.
 
-The example workflow cancels an outdated run when you push again. The checkout needs `fetch-depth: 0`. The Action always uses the API: subscription login isn't allowed in CI or products.
+The example workflow cancels an outdated run when you push again. The checkout needs `fetch-depth: 0`.
+
+**Using your Claude plan instead of an API key.** In a repository you own, you can run the verifier on your own Claude Pro, Max, Ultra, Team or Enterprise plan. Run `claude setup-token` once (it prints a token that lasts a year), store the token as a `CLAUDE_CODE_OAUTH_TOKEN` repository secret, and pass `claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}` instead of `anthropic-api-key`. The Action then installs Claude Code and runs it on your plan; usage counts against your plan's limits, and an API key, if also given, is ignored. The token is tied to your subscription, so for team or shared repositories use an API key ([Claude Code docs](https://code.claude.com/docs/en/github-actions)).
 
 **While this repository is private,** `uses: manozcodes/vouch@main` only works in other repositories owned by the same account, after enabling *Settings → Actions → General → Access* on this repository. Friends with their own repositories can use the CLI locally for now; the Action works for everyone once the repository (or a published copy of the Action) is public.
 
