@@ -1,5 +1,6 @@
-# Added by `vouch init --action`. Needs an ANTHROPIC_API_KEY repository secret
-# (Settings → Secrets and variables → Actions).
+# Added by `vouch init --action`. Runs on the repository owner's Claude plan: needs a
+# CLAUDE_CODE_OAUTH_TOKEN repository secret (from `claude setup-token`; Settings → Secrets and
+# variables → Actions). Tested by packages/cli/src/workflow.test.ts.
 name: Vouch
 
 on:
