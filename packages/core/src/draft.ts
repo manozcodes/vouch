@@ -58,6 +58,8 @@ export async function draftContract(input: DraftInput, opts?: LlmOptions) {
     limits: {},
     criteria: data.criteria.map((text, i) => ({ id: `AC${i + 1}`, text })),
     source: input.source,
+    // Verbatim, so the verifier and agents can check against what was asked, not the paraphrase.
+    request: `${input.request.title.trim()}\n\n${input.request.body.trim()}`.trim().slice(0, 20_000),
     context: data.context,
   });
   return { contract, riskReason: data.riskReason, model, usage };

@@ -51,6 +51,7 @@ export function contractEdits(draft: IntentContract, final: IntentContract): str
     for (const g of before) if (!after.has(g)) out.push(`scope.${list} removed "${g}"`);
   }
   if (squash(draft.intent) !== squash(final.intent)) out.push(`intent rewritten: "${final.intent}"`);
+  if ((draft.request ?? "") !== (final.request ?? "")) out.push(final.request === undefined ? "original request removed" : "original request changed");
   return out;
 }
 const squash = (s: string) => s.replace(/\s+/g, " ").trim();

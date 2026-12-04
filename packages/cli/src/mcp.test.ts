@@ -87,6 +87,19 @@ describe("vouch MCP server", () => {
     expect(t).toContain("call vouch_check_scope, then vouch_verify");
   });
 
+  it("gives the agent the person's own words alongside the criteria", async () => {
+    git("checkout", "-q", "main");
+    write(".vouch/intents/7-refunds.md", CONTRACT.replace("criteria:", "request: |-\n  Refund one damaged item, not the whole order.\n  Keep the ledger format.\ncriteria:"));
+    git("add", ".vouch/intents/7-refunds.md");
+    git("commit", "-q", "-m", "request");
+    git("checkout", "-q", "feat/7-refunds");
+    git("merge", "-q", "main");
+    const { client } = await connect();
+    const t = textOf(await client.callTool({ name: "vouch_get_contract", arguments: {} }));
+    expect(t).toContain("What the person asked, in their own words");
+    expect(t).toContain("<<<\nRefund one damaged item, not the whole order.\nKeep the ledger format.\n>>>");
+  });
+
   it("checks scope and side effects of work in progress without a model call", async () => {
     write("src/billing/refund.ts", "import { money } from './money';\nexport const refund = (n = 1) => n;\n");
     write("src/billing/secrets.ts", "export const key = 'x';\n");

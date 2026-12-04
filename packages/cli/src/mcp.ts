@@ -114,6 +114,9 @@ export function createVouchServer(opts: VouchServerOptions): McpServer {
               ? `Note: this contract is new in this branch and hasn't been reviewed yet; confirm it with the human.`
               : "",
           `Intent: ${c.intent}`,
+          c.request
+            ? `What the person asked, in their own words (the criteria below paraphrase this; when they seem to differ, ask the person):\n<<<\n${c.request}\n>>>`
+            : "",
           `Risk: ${c.risk}`,
           `Acceptance criteria (each needs a test in your change that would fail if it were violated):\n${c.criteria.map((x) => `- ${x.id}: ${x.text}`).join("\n")}`,
           `Scope — you may change: ${c.scope.allow.join(", ") || "(not declared)"}${c.scope.deny.length ? `\nNever change: ${c.scope.deny.join(", ")}` : ""}${c.limits.maxFilesChanged ? `\nAt most ${c.limits.maxFilesChanged} files.` : ""}`,
@@ -341,6 +344,7 @@ function summarise(p: ProofPacket) {
   return {
     verdict: p.verdict,
     verdictReasons: p.verdictReasons,
+    ...(p.intentMatch ? { intentMatch: p.intentMatch } : {}),
     criteria: p.criteria.map((c) => ({ id: c.id, status: c.status, reasoning: c.reasoning })),
     risk: { tier: p.risk.tier, reasons: p.risk.reasons, couldBreak: p.risk.blastRadius, signals: p.risk.signals ?? [] },
     scope: { outOfScope: p.scope.outOfScope, denied: p.scope.denied },
