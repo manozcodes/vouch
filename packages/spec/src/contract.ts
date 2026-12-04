@@ -14,6 +14,19 @@ export const Criterion = z.object({
 });
 export type Criterion = z.infer<typeof Criterion>;
 
+/**
+ * A lane: one part of the work with its own files and criteria, so parallel agents (or people)
+ * can each take one without touching the others' files.
+ */
+export const Lane = z.object({
+  id: z.string().regex(/^[A-Za-z][\w-]*$/),
+  /** Globs this lane's work may touch. Lanes shouldn't overlap: shared files are where parallel work collides. */
+  allow: z.array(z.string()).min(1),
+  /** The criteria this lane is responsible for (ids from the contract). */
+  criteria: z.array(z.string()).default([]),
+});
+export type Lane = z.infer<typeof Lane>;
+
 export const ContractSource = z.object({
   kind: z.enum(["github-issue", "github-pr", "linear", "manual"]),
   /** e.g. "owner/repo#123" */
@@ -65,6 +78,8 @@ export const IntentContract = z.object({
    * approves every change, "sample" rules out auto-merge. It can only make the policy stricter.
    */
   review: z.enum(["always", "sample"]).optional(),
+  /** Optional split of the work into lanes (see Lane). Two or more when given. */
+  lanes: z.array(Lane).min(2).optional(),
   /** Markdown body: background, constraints, links. Not in frontmatter. */
   context: z.string().default(""),
 });
@@ -105,6 +120,13 @@ export function parseContract(markdown: string): IntentContract {
   const ids = result.data.criteria.map((c) => c.id);
   const dupes = ids.filter((id, i) => ids.indexOf(id) !== i);
   if (dupes.length) throw new ContractParseError(`Duplicate criterion ids: ${[...new Set(dupes)].join(", ")}`);
+  if (result.data.lanes) {
+    const laneIds = result.data.lanes.map((l) => l.id);
+    const dupLanes = laneIds.filter((id, i) => laneIds.indexOf(id) !== i);
+    if (dupLanes.length) throw new ContractParseError(`Duplicate lane ids: ${[...new Set(dupLanes)].join(", ")}`);
+    const unknown = result.data.lanes.flatMap((l) => l.criteria.filter((c) => !ids.includes(c)).map((c) => `${l.id}: ${c}`));
+    if (unknown.length) throw new ContractParseError(`Lanes name criteria that don't exist: ${unknown.join(", ")}`);
+  }
   return result.data;
 }
 

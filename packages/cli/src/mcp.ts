@@ -120,6 +120,9 @@ export function createVouchServer(opts: VouchServerOptions): McpServer {
           `Risk: ${c.risk}`,
           `Acceptance criteria (each needs a test in your change that would fail if it were violated):\n${c.criteria.map((x) => `- ${x.id}: ${x.text}`).join("\n")}`,
           `Scope — you may change: ${c.scope.allow.join(", ") || "(not declared)"}${c.scope.deny.length ? `\nNever change: ${c.scope.deny.join(", ")}` : ""}${c.limits.maxFilesChanged ? `\nAt most ${c.limits.maxFilesChanged} files.` : ""}`,
+          c.lanes?.length
+            ? `Lanes (work in one lane at a time and touch only its files; other agents may hold the others):\n${c.lanes.map((l) => `- ${l.id}: ${l.allow.join(", ")}${l.criteria.length ? ` (criteria ${l.criteria.join(", ")})` : ""}`).join("\n")}`
+            : "",
           c.context.trim() ? `Context from the human:\n${c.context.trim()}` : "",
           guidance,
           "When you're done, call vouch_check_scope, then vouch_verify, and show the human the Proof Packet. Don't claim criteria are met yourself; the packet decides.",

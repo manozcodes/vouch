@@ -141,6 +141,17 @@ describe("vouch init --action", () => {
 });
 
 describe("vouch init and check", () => {
+  it("warns when a contract's lanes overlap on tracked files", async () => {
+    write(root, "src/billing/shared.ts", "export {};\n");
+    git(root, "add", ".");
+    git(root, "commit", "-q", "-m", "shared");
+    const laned = CONTRACT.replace("criteria:", "lanes:\n  - id: a\n    allow: [src/billing/**]\n  - id: b\n    allow: [src/billing/shared.ts]\ncriteria:");
+    write(root, ".vouch/intents/7-refunds.md", laned);
+    const h = harness(root, fakeModel().client);
+    expect(await main(["check"], h.ctxFor)).toBe(0);
+    expect(h.out.join("\n")).toContain("warn  .vouch/intents/7-refunds.md  lanes overlap on 1 tracked file(s), e.g. src/billing/shared.ts (a, b); parallel work there would collide");
+  });
+
   it("creates .vouch/intents and validates contracts without model calls", async () => {
     const { client } = fakeModel();
     const h = harness(root, client);

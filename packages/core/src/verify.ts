@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  checkLanes,
   checkScope,
   computeVerdict,
   CriterionStatus,
@@ -190,11 +191,14 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
       }
     }
   }
+  const lanes = checkLanes(input.contract, changedFiles, criteria);
   // Without a request there's nothing to compare against, whatever the model says.
   const intentMatch = input.contract.request && data.intentMatch ? data.intentMatch : { status: "no-request" as const, note: "The contract has no original request to compare against." };
   // Deterministic findings that always need a person.
   const flags = [
     ...(intentMatch.status === "diverges" ? [`the change diverges from what the person asked: ${intentMatch.note}`] : []),
+    ...(lanes?.unlaned.length ? [`${lanes.unlaned.length} file(s) outside every lane: ${lanes.unlaned.slice(0, 5).join(", ")}`] : []),
+    ...(lanes?.shared.length ? [`${lanes.shared.length} file(s) changed that several lanes claim: ${lanes.shared.slice(0, 3).map((s) => `${s.file} (${s.lanes.join(", ")})`).join("; ")}`] : []),
     ...reviews
       .filter((r) => r.role === "security")
       .flatMap((r) => r.findings.filter((f) => f.severity === "blocking").map((f) => `security finding ${f.id}: ${f.text}`)),
@@ -268,6 +272,7 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
     ...(outcome ? { outcome } : {}),
     intentMatch,
     ...(reviews.length ? { reviews } : {}),
+    ...(lanes ? { lanes } : {}),
     ...(input.checks ? { checks: { ...input.checks, roles } } : {}),
   };
   return { packet, usage };

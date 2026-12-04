@@ -24,6 +24,7 @@ import {
   reviewersFor,
   serializeContract,
   unmatchedScopeGlobs,
+  overlappingLanes,
   type IntentContract,
   type ProofPacket,
 } from "@vouchdev/spec";
@@ -517,6 +518,12 @@ export function check(ctx: Ctx, files: string[]): number {
       // Warnings only: a glob may point at a folder the work will create.
       for (const u of tracked ? unmatchedScopeGlobs(c, tracked) : []) {
         ctx.out(`warn  ${shown}  scope.${u.list} "${u.glob}" matches no tracked file`);
+      }
+      const overlap = tracked ? overlappingLanes(c, tracked) : [];
+      if (overlap.length) {
+        ctx.out(
+          `warn  ${shown}  lanes overlap on ${overlap.length} tracked file(s), e.g. ${overlap[0]!.file} (${overlap[0]!.lanes.join(", ")}); parallel work there would collide`,
+        );
       }
     } catch (e) {
       bad++;
