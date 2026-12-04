@@ -1,0 +1,107 @@
+import { readFileSync } from "node:fs";
+import type Anthropic from "@anthropic-ai/sdk";
+import { parseContract, type IntentContract } from "@vouchdev/spec";
+import { describe, expect, it } from "vitest";
+import { findingById, renderPacketMarkdown, verifyChange } from "./index.ts";
+
+const contract: IntentContract = {
+  ...parseContract(readFileSync(new URL("../../../examples/intents/142-refund-flow.md", import.meta.url), "utf8")),
+  risk: "low",
+};
+const DIFF = `diff --git a/src/billing/refund.ts b/src/billing/refund.ts
+--- a/src/billing/refund.ts
++++ b/src/billing/refund.ts
+@@ -1 +1,2 @@
++export function refundItems() {}
+diff --git a/test/billing/refund.test.ts b/test/billing/refund.test.ts
+new file mode 100644
+--- /dev/null
++++ b/test/billing/refund.test.ts
+@@ -0,0 +1 @@
++it("refunds a subset", () => { expect(true).toBe(true); });
+`;
+
+/** Fake client: returns outputs in call order and records each call's system prompt and user message. */
+function fake(...outputs: unknown[]) {
+  const calls: { system: string; user: string }[] = [];
+  const client = {
+    beta: {
+      messages: {
+        parse: async (req: { system: string | { text: string }[]; messages: { content: string }[] }) => {
+          const system = typeof req.system === "string" ? req.system : req.system.map((s) => s.text).join("");
+          calls.push({ system, user: req.messages[0]!.content });
+          return { model: "claude-opus-5-5", stop_reason: "end_turn", stop_details: null, parsed_output: outputs.shift(), usage: { input_tokens: 10, output_tokens: 5 } };
+        },
+      },
+    },
+  } as unknown as Anthropic;
+  return { client, calls };
+}
+
+const verifier = (status = "proven") => ({
+  criteria: contract.criteria.map((c) => ({ id: c.id, status, evidence: [{ file: "test/billing/refund.test.ts", test: "refunds a subset", note: "" }], reasoning: "asserts it" })),
+  risk: { tier: "low", blastRadius: ["refunds"], reasons: ["touches billing"] },
+  summary: "Adds partial refunds.",
+  intentMatch: { status: "no-request", note: "" },
+});
+const security = (severity: "blocking" | "note") => ({ findings: [{ severity, file: "src/billing/refund.ts", text: "refund amount isn't checked against the captured amount" }] });
+const sideEffects = { tier: "high", reasons: ["changes how refunds are booked", "touches billing"], blastRadius: ["ledger"] };
+const strength = { criteria: [{ id: "AC1", provesIt: false, why: "expect(true).toBe(true) asserts nothing about refunds" }, { id: "AC2", provesIt: true, why: "ok" }] };
+
+describe("specialist reviewers", () => {
+  it("make no extra calls unless asked for", async () => {
+    const { client, calls } = fake(verifier());
+    const { packet } = await verifyChange({ contract, diff: DIFF, subject: { repo: "acme/shop" } }, { client });
+    expect(calls).toHaveLength(1);
+    expect(packet.reviews).toBeUndefined();
+  });
+
+  it("each read the same change with their own job, and their findings feed fixed rules", async () => {
+    const { client, calls } = fake(verifier(), security("blocking"), sideEffects, strength);
+    const { packet, usage } = await verifyChange(
+      { contract, diff: DIFF, subject: { repo: "acme/shop" }, reviewers: ["security", "side-effects", "test-strength"] },
+      { client },
+    );
+    // Four calls: verifier, then the two parallel specialists, then test strength (it needs the claims).
+    expect(calls).toHaveLength(4);
+    expect(new Set(calls.map((c) => c.system)).size).toBe(4);
+    expect(calls[1]!.system).toMatch(/^You are a security reviewer/);
+    expect(calls[2]!.system).toMatch(/^You are a side-effects reviewer/);
+    expect(calls[3]!.system).toMatch(/^You are a test-strength reviewer/);
+    expect(calls[1]!.user).toBe(calls[0]!.user); // same change, same context
+    expect(calls[3]!.user).toContain("## Claims to check");
+    expect(usage).toEqual({ inputTokens: 40, outputTokens: 20 });
+
+    // Side effects: the strictest risk wins, and its worries join the verifier's (no duplicates).
+    expect(packet.risk.tier).toBe("high");
+    expect(packet.risk.reasons).toEqual(["touches billing", "changes how refunds are booked"]);
+    expect(packet.risk.blastRadius).toEqual(["refunds", "ledger"]);
+    // Test strength: a claim it rejects is downgraded; one it accepts stands.
+    expect(packet.criteria.find((c) => c.id === "AC1")).toMatchObject({ status: "weak", reasoning: expect.stringContaining("expect(true).toBe(true) asserts nothing") });
+    expect(packet.criteria.find((c) => c.id === "AC2")!.status).toBe("proven");
+    // Security: a blocking finding needs a person.
+    expect(packet.verdictReasons).toContain("security finding X1: src/billing/refund.ts: refund amount isn't checked against the captured amount");
+    expect(packet.verdict).not.toBe("pass");
+
+    expect(packet.reviews!.map((r) => [r.role, r.findings.map((f) => f.id)])).toEqual([
+      ["security", ["X1"]],
+      ["side-effects", ["E1", "E2"]],
+      ["test-strength", ["W1"]],
+    ]);
+    expect(findingById(packet, "W1")).toEqual({ kind: "review", text: "AC1: expect(true).toBe(true) asserts nothing about refunds" });
+    const md = renderPacketMarkdown(packet, contract);
+    expect(md).toContain("<details open><summary><b>Specialist reviews</b>: Security (1) · Side effects (2) · Test strength (1) · 2 blocking</summary>");
+    expect(md).toContain("- `X1` ⛔ src/billing/refund.ts: refund amount");
+  });
+
+  it("note-only findings inform but don't block, and test strength is skipped with nothing to challenge", async () => {
+    const { client, calls } = fake(verifier("unproven"), security("note"));
+    const { packet } = await verifyChange(
+      { contract, diff: DIFF, subject: { repo: "acme/shop" }, reviewers: ["security", "test-strength"] },
+      { client },
+    );
+    expect(calls).toHaveLength(2); // no proven claims, so no test-strength call
+    expect(packet.verdictReasons.join(" ")).not.toContain("security finding");
+    expect(packet.reviews!.map((r) => r.role)).toEqual(["security"]);
+  });
+});

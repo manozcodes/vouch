@@ -17,3 +17,4 @@ export * from "./learning.ts";
 export * from "./test-results.ts";
 export * from "./injection.ts";
 export * from "./reverts.ts";
+export * from "./reviewers.ts";

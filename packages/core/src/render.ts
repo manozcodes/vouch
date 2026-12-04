@@ -157,6 +157,22 @@ export function renderPacketMarkdown(packet: ProofPacket, contract: IntentContra
     ),
   );
 
+  if (packet.reviews?.length) {
+    const ROLE = { security: "Security", "side-effects": "Side effects", "test-strength": "Test strength" } as const;
+    const blocking = packet.reviews.flatMap((r) => r.findings.filter((f) => f.severity === "blocking")).length;
+    lines.push(
+      ...fold(
+        `<b>Specialist reviews</b>: ${packet.reviews.map((r) => `${ROLE[r.role]} (${r.findings.length})`).join(" · ")}${blocking ? ` · ${blocking} blocking` : ""}`,
+        packet.reviews.flatMap((r) => [
+          `**${ROLE[r.role]}**${r.findings.length ? "" : ": nothing found"}`,
+          ...r.findings.map((f) => `- \`${f.id}\` ${f.severity === "blocking" ? "⛔ " : ""}${f.text}`),
+          "",
+        ]),
+        blocking > 0,
+      ),
+    );
+  }
+
   if (packet.suggestedTests?.length || packet.manualChecks?.length) {
     const tests = packet.suggestedTests ?? [];
     lines.push(
@@ -185,8 +201,10 @@ export function renderPacketMarkdown(packet: ProofPacket, contract: IntentContra
   return lines.join("\n");
 }
 
-/** Look up a finding by the id shown in the packet: AC1 (criterion), R1 (risk), S1 (computed signal), T1 (drafted test). */
-export function findingById(packet: ProofPacket, id: string): { kind: "criterion" | "risk" | "signal" | "test"; text: string } | undefined {
+/** Look up a finding by the id shown in the packet: AC1 (criterion), R1 (risk), S1 (computed signal), T1 (drafted test), X1/E1/W1 (specialist reviews). */
+export function findingById(packet: ProofPacket, id: string): { kind: "criterion" | "risk" | "signal" | "test" | "review"; text: string } | undefined {
+  const review = packet.reviews?.flatMap((r) => r.findings).find((f) => f.id.toLowerCase() === id.trim().toLowerCase());
+  if (review) return { kind: "review", text: review.text };
   const m = /^(AC\d+|[RST])(\d*)$/i.exec(id.trim());
   if (!m) return undefined;
   const crit = packet.criteria.find((c) => c.id.toLowerCase() === id.trim().toLowerCase());

@@ -74,6 +74,18 @@ export const SuggestedTest = z.object({
 });
 export type SuggestedTest = z.infer<typeof SuggestedTest>;
 
+/** Specialist reviewers that can run alongside the main verifier, each with one job. */
+export const ReviewerRole = z.enum(["security", "side-effects", "test-strength"]);
+export type ReviewerRole = z.infer<typeof ReviewerRole>;
+
+export const SpecialistReview = z.object({
+  role: ReviewerRole,
+  model: z.string(),
+  /** Ids: X1… security, E1… side effects, W1… test strength. */
+  findings: z.array(z.object({ id: z.string(), severity: z.enum(["blocking", "note"]), text: z.string() })),
+});
+export type SpecialistReview = z.infer<typeof SpecialistReview>;
+
 export const Verdict = z.enum(["pass", "attention", "fail"]);
 export type Verdict = z.infer<typeof Verdict>;
 
@@ -106,6 +118,8 @@ export const ProofPacket = z.object({
    * what the criteria paraphrase? "no-request" when the contract has none.
    */
   intentMatch: z.object({ status: z.enum(["matches", "partial", "diverges", "no-request"]), note: z.string() }).optional(),
+  /** What the specialist reviewers found, one entry per reviewer that ran. */
+  reviews: z.array(SpecialistReview).optional(),
   /** Model use for this packet (verifier plus any drafted tests). `usd` only when the price is known. */
   cost: z.object({ inputTokens: z.number().int().nonnegative(), outputTokens: z.number().int().nonnegative(), usd: z.number().nonnegative().optional() }).optional(),
   /** What the merge policy decides for this change (auto, sample or needs-you), and why. */
