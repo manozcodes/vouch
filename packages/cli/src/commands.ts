@@ -116,6 +116,8 @@ jobs:
         uses: manozcodes/vouch@main
         with:
           anthropic-api-key: \${{ secrets.ANTHROPIC_API_KEY }}
+          # Or, in a repository you own, your Claude plan (token from \`claude setup-token\`):
+          # claude-code-oauth-token: \${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           fail-on: fail # or "attention" to gate harder, "never" to only comment
 
   # Records the decision on the vouch-ledger branch. Write access lives in this job, which

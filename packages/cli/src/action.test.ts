@@ -276,6 +276,16 @@ describe("runAction", () => {
   });
 });
 
+describe("action.yml", () => {
+  it("runs on the Claude plan when given an OAuth token, and on the API otherwise", () => {
+    const yml = readFileSync(new URL("../../../action.yml", import.meta.url), "utf8");
+    expect(yml).toContain("  claude-code-oauth-token:\n");
+    expect(yml).toContain("    - name: Install Claude Code\n      shell: bash\n      if: inputs.task == 'verify' && inputs.claude-code-oauth-token != ''\n");
+    expect(yml).toContain("        CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-code-oauth-token }}\n");
+    expect(yml).toContain("        VOUCH_BACKEND: ${{ inputs.claude-code-oauth-token != '' && 'claude-code' || 'api' }}\n");
+  });
+});
+
 describe("approvedAt", () => {
   const env = { apiUrl: "https://api", repository: "acme/shop", token: "t" };
   const serve = (reviews: object[]) => (async () => new Response(JSON.stringify(reviews), { status: 200 })) as unknown as typeof fetch;
