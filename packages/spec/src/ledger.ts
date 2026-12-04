@@ -2,6 +2,7 @@ import { z } from "zod";
 import { RiskTier } from "./contract.ts";
 import { Verdict } from "./packet.ts";
 import { Outcome, PolicyMode } from "./policy.ts";
+import { ReviewerRole } from "./roles.ts";
 
 /**
  * Ledger: an append-only record of every merge decision and what happened to the PR afterwards.
@@ -37,6 +38,14 @@ export const DecisionEvent = z.object({
   verdict: Verdict,
   risk: RiskTier,
   agent: AgentInfo,
+  /** How much checking the decision rested on: the depth, the specialist reviewers, the council seats. */
+  checks: z
+    .object({
+      depth: RiskTier,
+      roles: z.array(ReviewerRole),
+      seats: z.number().int().positive().optional(),
+    })
+    .optional(),
   usage: z.object({ inputTokens: z.number().int().nonnegative(), outputTokens: z.number().int().nonnegative(), model: short(80) }).optional(),
 });
 export type DecisionEvent = z.infer<typeof DecisionEvent>;
@@ -182,6 +191,11 @@ export interface LedgerStats {
   unscored: number;
   /** Judged decisions per agent, so teams can see which agents earn trust. */
   byAgent: Record<string, { judged: number; right: number }>;
+  /**
+   * Judged decisions per checking setup ("verifier only", "verifier + security, side-effects ×3
+   * seats"…), so teams can see from their own history which setups get it right.
+   */
+  byChecks: Record<string, { judged: number; right: number }>;
   readyForLive: boolean;
 }
 
@@ -202,10 +216,14 @@ export function ledgerStats(events: LedgerEvent[]): LedgerStats {
   const unscored = [...firstOutcome.values()].filter((o) => o.result !== "closed" && decided.has(o.pr) && !paired.has(o.pr)).length;
   const right = judged.filter((j) => j.right).length;
   const byAgent: LedgerStats["byAgent"] = {};
+  const byChecks: LedgerStats["byChecks"] = {};
   for (const j of judged) {
     const a = (byAgent[j.decision.agent.agent] ??= { judged: 0, right: 0 });
     a.judged++;
     if (j.right) a.right++;
+    const k = (byChecks[checksLabel(j.decision.checks)] ??= { judged: 0, right: 0 });
+    k.judged++;
+    if (j.right) k.right++;
   }
   const agreement = judged.length ? right / judged.length : undefined;
   return {
@@ -216,6 +234,15 @@ export function ledgerStats(events: LedgerEvent[]): LedgerStats {
     ...(agreement !== undefined ? { agreement } : {}),
     unscored,
     byAgent,
+    byChecks,
     readyForLive: judged.length >= GO_LIVE.minDecisions && (agreement ?? 0) >= GO_LIVE.minAgreement,
   };
+}
+
+/** A short name for a checking setup, used to group the ledger's stats. */
+export function checksLabel(checks: DecisionEvent["checks"]): string {
+  if (!checks) return "not recorded";
+  if (!checks.roles.length) return "verifier only";
+  const roles = checks.roles.map((r) => (r === "side-effects" && checks.seats && checks.seats > 1 ? `side-effects ×${checks.seats} seats` : r));
+  return `verifier + ${roles.join(", ")}`;
 }

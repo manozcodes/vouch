@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectAgent, judge, ledgerFile, ledgerStats, parseLedger, type DecisionEvent, type LedgerEvent, type OutcomeEvent } from "./ledger.ts";
+import { checksLabel, detectAgent, judge, ledgerFile, ledgerStats, parseLedger, type DecisionEvent, type LedgerEvent, type OutcomeEvent } from "./ledger.ts";
 
 const decision = (pr: number, decision: DecisionEvent["decision"], over: Partial<DecisionEvent> = {}): DecisionEvent => ({
   ledger: 1,
@@ -95,5 +95,27 @@ describe("judging decisions against what happened", () => {
     events.push(decision(22, "sample"), outcome(22, "changes-requested"));
     expect(ledgerStats(events).readyForLive).toBe(false); // 20/22 < 95%
     expect(ledgerStats([]).readyForLive).toBe(false);
+  });
+
+  it("groups judged decisions by the checks they rested on", () => {
+    const team = { depth: "high" as const, roles: ["security" as const, "side-effects" as const, "test-strength" as const], seats: 3 };
+    const events: LedgerEvent[] = [
+      decision(1, "auto", { checks: { depth: "low", roles: [] } }),
+      outcome(1, "merged"),
+      decision(2, "sample", { checks: team }),
+      outcome(2, "merged"),
+      decision(3, "sample", { checks: team }),
+      outcome(3, "reverted"),
+      decision(4, "auto"), // written before checks were recorded
+      outcome(4, "merged"),
+    ];
+    expect(ledgerStats(events).byChecks).toEqual({
+      "verifier only": { judged: 1, right: 1 },
+      "verifier + security, side-effects ×3 seats, test-strength": { judged: 2, right: 1 },
+      "not recorded": { judged: 1, right: 1 },
+    });
+    expect(checksLabel({ depth: "medium", roles: ["side-effects"], seats: 1 })).toBe("verifier + side-effects");
+    // Older readers and lines without checks still parse.
+    expect(parseLedger(JSON.stringify(decision(5, "auto", { checks: team }))).events[0]).toMatchObject({ checks: team });
   });
 });

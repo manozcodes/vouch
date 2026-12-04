@@ -299,6 +299,7 @@ describe("runAction", () => {
         risk: "low",
         agent: { agent: "claude-code", model: "Claude Opus 5.5", via: "trailer" },
         usage: { inputTokens: 10, outputTokens: 5, model: "claude-opus-5-5" },
+        checks: { depth: "low", roles: [] },
       });
     });
 

@@ -225,6 +225,10 @@ export function renderStats(stats: LedgerStats): string {
   if (agents.length) {
     lines.push("", "| Agent | Settled | Right |", "|---|---|---|", ...agents.map(([a, s]) => `| ${a} | ${s.judged} | ${pct(s.right, s.judged)} |`));
   }
+  const setups = Object.entries(stats.byChecks).sort((a, b) => b[1].judged - a[1].judged);
+  if (setups.length) {
+    lines.push("", "| Checks | Settled | Right |", "|---|---|---|", ...setups.map(([k, s]) => `| ${k} | ${s.judged} | ${pct(s.right, s.judged)} |`));
+  }
   return lines.join("\n");
 }
 
