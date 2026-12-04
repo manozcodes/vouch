@@ -345,6 +345,7 @@ function summarise(p: ProofPacket) {
     verdict: p.verdict,
     verdictReasons: p.verdictReasons,
     ...(p.intentMatch ? { intentMatch: p.intentMatch } : {}),
+    ...(p.reviews ? { reviews: p.reviews.map((r) => ({ role: r.role, findings: r.findings })) } : {}),
     criteria: p.criteria.map((c) => ({ id: c.id, status: c.status, reasoning: c.reasoning })),
     risk: { tier: p.risk.tier, reasons: p.risk.reasons, couldBreak: p.risk.blastRadius, signals: p.risk.signals ?? [] },
     scope: { outOfScope: p.scope.outOfScope, denied: p.scope.denied },

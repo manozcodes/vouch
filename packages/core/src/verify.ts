@@ -4,6 +4,8 @@ import {
   computeVerdict,
   CriterionStatus,
   decideOutcome,
+  type ReviewerRole,
+  type SpecialistReview,
   type MergePolicy,
   type OutcomeResult,
   RiskTier,
@@ -20,6 +22,7 @@ import { renderImpactForPrompt, type Impact } from "./impact.ts";
 import { renderTestRunForPrompt, skippedOrFocusedTests, statusOfEvidence, type TestRunSummary } from "./test-results.ts";
 import { changedFilesFromDiff, isTestFile } from "./diff.ts";
 import { LlmError, structuredCall, type LlmOptions } from "./llm.ts";
+import { runParallelSpecialists, runTestStrength } from "./reviewers.ts";
 
 const VerifierOutput = z.object({
   criteria: z.array(
@@ -93,6 +96,8 @@ export interface VerifyInput {
   policy?: { policy: MergePolicy; source: OutcomeResult["source"] };
   /** Configuration files under .vouch/ the change touches (they're not in `diff`). */
   vouchFiles?: string[];
+  /** Specialist reviewers to run alongside the verifier (see reviewers.ts). None by default. */
+  reviewers?: ReviewerRole[];
 }
 
 export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
@@ -122,7 +127,20 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
       : []),
   ].join("\n\n");
 
-  const { data, model, usage } = await structuredCall(VerifierOutput, { system: SYSTEM, user }, opts);
+  // The verifier and the parallel specialists read the same change at the same time.
+  const roles = [...new Set(input.reviewers ?? [])];
+  const [main, specialists] = await Promise.all([
+    structuredCall(VerifierOutput, { system: SYSTEM, user }, opts),
+    runParallelSpecialists(roles, user, opts),
+  ]);
+  const { data, model } = main;
+  const usage = { ...main.usage };
+  const addUsage = (u: { inputTokens: number; outputTokens: number }) => {
+    usage.inputTokens += u.inputTokens;
+    usage.outputTokens += u.outputTokens;
+  };
+  for (const s of specialists) addUsage(s.usage);
+  const reviews: SpecialistReview[] = specialists.map((s) => s.review);
 
   const byId = new Map(data.criteria.map((c) => [c.id, c]));
   const missing = input.contract.criteria.filter((c) => !byId.has(c.id)).map((c) => c.id);
@@ -143,11 +161,30 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
       evidence,
     };
   });
+  // Test strength challenges the verifier's "proven" claims, so it runs after it. A claim it
+  // rejects is downgraded by rule, the same way failed CI evidence is.
+  if (roles.includes("test-strength")) {
+    const ts = await runTestStrength(user, criteria, opts);
+    if (ts) {
+      addUsage(ts.usage);
+      reviews.push(ts.review);
+      for (const w of ts.weak) {
+        const c = criteria.find((x) => x.id === w.id);
+        if (c?.status === "proven") {
+          c.status = "weak";
+          c.reasoning = `${c.reasoning} [Vouch: downgraded from proven: the test-strength reviewer found the test wouldn't fail if this were violated: ${w.why}]`;
+        }
+      }
+    }
+  }
   // Without a request there's nothing to compare against, whatever the model says.
   const intentMatch = input.contract.request && data.intentMatch ? data.intentMatch : { status: "no-request" as const, note: "The contract has no original request to compare against." };
   // Deterministic findings that always need a person.
   const flags = [
     ...(intentMatch.status === "diverges" ? [`the change diverges from what the person asked: ${intentMatch.note}`] : []),
+    ...reviews
+      .filter((r) => r.role === "security")
+      .flatMap((r) => r.findings.filter((f) => f.severity === "blocking").map((f) => `security finding ${f.id}: ${f.text}`)),
     ...injectionSignals(input.diff),
     ...skippedOrFocusedTests(input.diff),
     ...(input.testRun?.failed ? [`${input.testRun.failed} test(s) failed in the CI results (${input.testRun.failing.slice(0, 3).join("; ")}${input.testRun.failed > 3 ? "; …" : ""})`] : []),
@@ -156,9 +193,13 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
   const scope = checkScope(input.contract, changedFiles);
   // The stricter of the declared and assessed risk wins: a contract can't talk its way out of review.
   const order = { low: 0, medium: 1, high: 2 } as const;
-  const tier = order[data.risk.tier] >= order[input.contract.risk] ? data.risk.tier : input.contract.risk;
+  // The strictest of the declared risk, the verifier's call and the side-effects reviewer's wins.
+  const side = specialists.find((s) => s.sideEffects)?.sideEffects;
+  const tier = [data.risk.tier, input.contract.risk, ...(side ? [side.tier] : [])].reduce((a, b) => (order[b] > order[a] ? b : a));
   const risk = {
     ...data.risk,
+    reasons: [...new Set([...data.risk.reasons, ...(side?.reasons ?? [])])],
+    blastRadius: [...new Set([...data.risk.blastRadius, ...(side?.blastRadius ?? [])])],
     tier,
     ...(input.impact
       ? {
@@ -209,6 +250,7 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
       : {}),
     ...(outcome ? { outcome } : {}),
     intentMatch,
+    ...(reviews.length ? { reviews } : {}),
   };
   return { packet, usage };
 }
