@@ -1,0 +1,1 @@
+{"ledger":1,"type":"decision","at":"2026-12-04T16:49:54.279Z","pr":3,"headSha":"af3d9e80a9bbfcd081398bfcbf5603ec15a74f32","contract":"vouch-workflow","decision":"needs-you","mode":"shadow","verdict":"fail","risk":"high","agent":{"agent":"none","via":"none"},"usage":{"inputTokens":10256,"outputTokens":3151,"model":"claude-opus-5-5"}}
