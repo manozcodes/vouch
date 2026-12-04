@@ -157,6 +157,26 @@ export function renderPacketMarkdown(packet: ProofPacket, contract: IntentContra
     ),
   );
 
+  if (packet.lanes) {
+    const L = packet.lanes;
+    const trouble = L.unlaned.length + L.shared.length;
+    lines.push(
+      ...fold(
+        `<b>Lanes</b>: ${L.lanes.length}${trouble ? ` · ${trouble} file(s) outside or between lanes` : ""}`,
+        [
+          "| Lane | Files changed | Criteria proven |",
+          "|---|---|---|",
+          ...L.lanes.map(
+            (l) => `| ${l.id} | ${l.files.length} | ${l.criteria.length ? `${l.criteria.filter((c) => c.status === "proven").length}/${l.criteria.length} (${l.criteria.map((c) => `${c.id} ${c.status}`).join(", ")})` : "—"} |`,
+          ),
+          ...(L.unlaned.length ? ["", "**Outside every lane:**", ...L.unlaned.map((f) => `- \`${f}\``)] : []),
+          ...(L.shared.length ? ["", "**Claimed by several lanes:**", ...L.shared.map((s) => `- \`${s.file}\` (${s.lanes.join(", ")})`)] : []),
+        ],
+        trouble > 0,
+      ),
+    );
+  }
+
   if (packet.reviews?.length) {
     const ROLE = { security: "Security", "side-effects": "Side effects", "test-strength": "Test strength" } as const;
     const blocking = packet.reviews.flatMap((r) => r.findings.filter((f) => f.severity === "blocking")).length;

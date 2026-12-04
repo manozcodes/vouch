@@ -264,6 +264,8 @@ When several agents (or one agent several times) attempt the same contract on se
 
 `.vouch/intents/<id>.md`: YAML frontmatter (`vouch`, `id`, `title`, `intent`, `risk`, `scope.allow/deny`, `limits`, `criteria[]`, `source`, `request`, `review`) followed by a markdown body for context.
 
+`lanes` (optional, two or more) splits the work into parts with their own files and criteria, so parallel agents or people can each take one: `lanes: [{ id: frontend, allow: [web/**], criteria: [AC1] }, …]`. The packet then reports each lane, and a changed file outside every lane, or one several lanes claim, needs a person. `vouch check` warns when lanes overlap on files that already exist, before any work starts. Agents see their lanes through `vouch_get_contract`.
+
 `request` keeps the person's own words, exactly as they asked (with their answers to `vouch new`'s questions). Criteria are a paraphrase, and paraphrases lose detail, so the verifier also checks the change against the request itself and the packet says whether it *matches*, *partly matches* or *diverges* (a divergence needs a person). Coding agents get the words through `vouch_get_contract` too. Editing the request in a PR is flagged like any other contract edit.
 
 ## How the verdict is decided

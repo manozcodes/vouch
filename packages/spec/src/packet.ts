@@ -124,6 +124,14 @@ export const ProofPacket = z.object({
    * what the criteria paraphrase? "no-request" when the contract has none.
    */
   intentMatch: z.object({ status: z.enum(["matches", "partial", "diverges", "no-request"]), note: z.string() }).optional(),
+  /** Per-lane results when the contract splits the work into lanes (see checkLanes). */
+  lanes: z
+    .object({
+      lanes: z.array(z.object({ id: z.string(), files: z.array(z.string()), criteria: z.array(z.object({ id: z.string(), status: z.string() })) })),
+      unlaned: z.array(z.string()),
+      shared: z.array(z.object({ file: z.string(), lanes: z.array(z.string()) })),
+    })
+    .optional(),
   /** How much checking this change got, and why (see reviewersFor). */
   checks: z.object({ depth: RiskTier, roles: z.array(ReviewerRole), reason: z.string() }).optional(),
   /** What the specialist reviewers found, one entry per reviewer that ran. */

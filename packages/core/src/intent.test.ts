@@ -104,4 +104,28 @@ describe("the person's request, verbatim", () => {
     expect(contractEdits(contract, { ...contract, request: "Refund everything" })).toContain("original request changed");
     expect(contractEdits(contract, base)).toContain("original request removed");
   });
+
+  it("with lanes, reports each lane and needs a person for files outside every lane", async () => {
+    const laned: IntentContract = {
+      ...base,
+      scope: { allow: ["src/**"], deny: [] },
+      lanes: [
+        { id: "billing", allow: ["src/billing/**"], criteria: ["AC1", "AC2"] },
+        { id: "ledger", allow: ["src/ledger/**"], criteria: ["AC3"] },
+      ],
+    };
+    const diff = `${DIFF}diff --git a/src/auth/x.ts b/src/auth/x.ts\n--- a/src/auth/x.ts\n+++ b/src/auth/x.ts\n@@ -1 +1 @@\n-a\n+b\n`;
+    const { client } = fake(proven({ status: "no-request", note: "" }));
+    const { packet } = await verifyChange({ contract: laned, diff, subject: { repo: "acme/shop" } }, { client });
+    expect(packet.lanes!.lanes.map((l) => [l.id, l.files])).toEqual([
+      ["billing", ["src/billing/refund.ts"]],
+      ["ledger", []],
+    ]);
+    expect(packet.lanes!.unlaned).toEqual(["src/auth/x.ts"]);
+    expect(packet.verdict).toBe("attention");
+    expect(packet.verdictReasons).toContain("1 file(s) outside every lane: src/auth/x.ts");
+    const md = renderPacketMarkdown(packet, laned);
+    expect(md).toContain("<details open><summary><b>Lanes</b>: 2 · 1 file(s) outside or between lanes</summary>");
+    expect(md).toContain("| billing | 1 | 2/2 (AC1 proven, AC2 proven) |");
+  });
 });
