@@ -11,6 +11,9 @@ scope:
   allow:
     - .github/workflows/vouch.yml
     - .vouch/.gitignore
+    - packages/cli/src/workflow.test.ts
+    - packages/cli/package.json
+    - pnpm-lock.yaml
 criteria:
   - id: AC1
     text: The workflow runs on pull_request and pull_request_review, and the verify job only has contents read and pull-requests write.
