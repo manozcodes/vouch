@@ -98,6 +98,8 @@ export interface VerifyInput {
   vouchFiles?: string[];
   /** Specialist reviewers to run alongside the verifier (see reviewers.ts). None by default. */
   reviewers?: ReviewerRole[];
+  /** Why these reviewers (see reviewersFor). Recorded in the packet. */
+  checks?: { depth: "low" | "medium" | "high"; reason: string };
 }
 
 export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
@@ -251,6 +253,7 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
     ...(outcome ? { outcome } : {}),
     intentMatch,
     ...(reviews.length ? { reviews } : {}),
+    ...(input.checks ? { checks: { ...input.checks, roles } } : {}),
   };
   return { packet, usage };
 }

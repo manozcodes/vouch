@@ -282,6 +282,8 @@ Rules that always need a person: `migrations`, `auth`, `payments`, `secrets`, `c
 
 The policy is read from the target branch, so a PR that edits it is judged by the old one, and the edit itself needs a person.
 
+**How much checking a change gets.** Every change gets the verifier. Specialist reviewers run on top of it, each read-only with one job: **security** (exploitable or leaking changes; a blocking finding needs a person), **side-effects** (what else could break; the strictest risk call wins) and **test-strength** (challenges each "proven" claim; a test that wouldn't fail if the criterion broke downgrades it to weak). Which ones run is set per risk in `policy.yml` under `verification:`. By default low- and medium-risk changes get the verifier alone, and high-risk changes, or any diff over 100 KB, get all three. Distinct roles find more problems than one general reviewer, and a single reviewer's judgement varies from run to run, so the extra cost goes where the risk is. The packet's footer says which reviewers ran and why, and their findings (`X1`, `E1`, `W1`) work with `vouch feedback`.
+
 **Reading a packet.** The top four lines are the decision, the facts (verdict, risk, criteria proven, files, cost), one line of why, and the verifier's two-sentence summary. Everything else is folded: *What could break*, *Criteria*, *Scope* and *Missing tests*. A section opens by itself when it holds the problem (high risk, a weak or unproven criterion, failing CI tests, a file outside scope). Contract edits and rules a team turned off are never folded away. On a PR the comment is updated in place on every push. See [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next.
 
 ### The ledger: does the policy get it right?

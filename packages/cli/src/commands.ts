@@ -20,6 +20,7 @@ import {
   ContractParseError,
   isSafeContractId,
   parseContract,
+  reviewersFor,
   serializeContract,
   unmatchedScopeGlobs,
   type IntentContract,
@@ -65,6 +66,15 @@ policy: 1
 # live:   the Vouch check fails on "needs-you" until a member approves the PR's latest commit.
 #         Make the check required (instead of required approvals) and turn on auto-merge.
 mode: shadow
+
+# How much checking each change gets. Every change gets the verifier; these specialist reviewers
+# (security, side-effects, test-strength) run on top, chosen by the contract's risk. A diff over
+# largeDiffKb is checked as high risk.
+verification:
+  low: []
+  medium: []
+  high: [security, side-effects, test-strength]
+  largeDiffKb: 100
 
 needsPerson:
   paths: []        # extra globs, e.g. ["src/pricing/**"]
@@ -379,6 +389,9 @@ export async function verify(
     ctx.log(`  impact: ${impact.signals.length} signal(s), changed code used in up to ${Math.max(0, ...impact.symbols.map((s) => s.dependents))} other file(s)`);
   }
   const policy = trusted.policy();
+  // How much checking this change gets, decided from the policy before any model call.
+  const plan = reviewersFor(policy.policy, contract.risk, diffKb);
+  ctx.log(`  checks: verifier${plan.roles.length ? ` + ${plan.roles.join(", ")}` : " only"} (${plan.reason})`);
   // The judged contract is reported on its own (new or changed); other .vouch/ edits are config changes.
   const vouchFiles = repo.vouchFilesChanged(mergeBase).filter((f) => f !== path);
   if (vouchFiles.includes(".vouch/policy.yml")) {
@@ -387,7 +400,7 @@ export async function verify(
   const head = repo.head();
   const { packet, usage } = await withProgress(ctx, "Verifying", () =>
     verifyChange(
-      { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests, impact, guidance: readGuidance(repo, "verification", trusted), contractCheck: check, newContractNeedsReview: opts.newContractNeedsReview ?? false, policy, vouchFiles, ...(testRun ? { testRun } : {}) },
+      { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests, impact, guidance: readGuidance(repo, "verification", trusted), contractCheck: check, newContractNeedsReview: opts.newContractNeedsReview ?? false, policy, vouchFiles, reviewers: plan.roles, checks: { depth: plan.depth, reason: plan.reason }, ...(testRun ? { testRun } : {}) },
       ctx.llm,
     ),
   );

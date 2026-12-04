@@ -13,6 +13,15 @@ policy: 1
 #         Make the check required (instead of required approvals) and turn on auto-merge.
 mode: shadow
 
+# How much checking each change gets. Every change gets the verifier; these specialist reviewers
+# (security, side-effects, test-strength) run on top, chosen by the contract's risk. A diff over
+# largeDiffKb is checked as high risk.
+verification:
+  low: []
+  medium: []
+  high: [security, side-effects, test-strength]
+  largeDiffKb: 100
+
 needsPerson:
   paths: []        # extra globs, e.g. ["src/pricing/**"]
   blastRadius: 10  # changed code used by more than this many other files needs a person

@@ -2,6 +2,7 @@ import picomatch from "picomatch";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import type { ContractCheck, Verdict } from "./packet.ts";
+import { ReviewerRole } from "./roles.ts";
 import type { RiskTier } from "./contract.ts";
 
 /**
@@ -58,6 +59,19 @@ export const MergePolicy = z
         blastRadius: z.number().int().nonnegative().default(10),
       })
       .prefault({}),
+    /**
+     * How much checking a change gets, by risk. Every change gets the verifier; these are the
+     * specialist reviewers added on top. A change over `largeDiffKb` is checked as high risk.
+     */
+    verification: z
+      .object({
+        low: z.array(ReviewerRole).default([]),
+        medium: z.array(ReviewerRole).default([]),
+        high: z.array(ReviewerRole).default(["security", "side-effects", "test-strength"]),
+        largeDiffKb: z.number().positive().default(100),
+      })
+      .strict()
+      .prefault({}),
     /** Turning off a built-in rule is visible in every packet, with its reason. */
     override: z
       .array(z.object({ rule: RuleName, reason: z.string().trim().min(10, "say why in a sentence (at least 10 characters)") }))
@@ -89,6 +103,19 @@ export function parsePolicy(yamlText: string): MergePolicy {
     );
   }
   return result.data;
+}
+
+/**
+ * Which specialist reviewers a change gets. Decided before any model call, from what is known
+ * up front: the contract's declared risk and the size of the diff. Simple changes get the
+ * verifier alone; high-risk or large changes get the whole team.
+ */
+export function reviewersFor(policy: MergePolicy, risk: RiskTier, diffKb: number): { depth: RiskTier; roles: ReviewerRole[]; reason: string } {
+  const v = policy.verification;
+  const large = diffKb > v.largeDiffKb;
+  const depth: RiskTier = large ? "high" : risk;
+  const reason = large ? `diff is ${Math.round(diffKb)} KB, over the ${v.largeDiffKb} KB large-change limit` : `contract risk is ${risk}`;
+  return { depth, roles: [...new Set(v[depth])], reason };
 }
 
 /** Recorded in the Proof Packet. */
