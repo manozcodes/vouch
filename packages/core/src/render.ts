@@ -164,7 +164,7 @@ export function renderPacketMarkdown(packet: ProofPacket, contract: IntentContra
       ...fold(
         `<b>Specialist reviews</b>: ${packet.reviews.map((r) => `${ROLE[r.role]} (${r.findings.length})`).join(" · ")}${blocking ? ` · ${blocking} blocking` : ""}`,
         packet.reviews.flatMap((r) => [
-          `**${ROLE[r.role]}**${r.findings.length ? "" : ": nothing found"}${
+          `**${ROLE[r.role]}**${r.reused ? " (reused from the previous run; nothing blocking then)" : ""}${r.findings.length ? "" : ": nothing found"}${
             r.votes ? ` · risk calls from ${r.votes.length} independent seats: ${r.votes.map((v) => v.tier).join(", ")} → **${r.votes.map((v) => v.tier).reduce((a, b) => (["low", "medium", "high"].indexOf(b) > ["low", "medium", "high"].indexOf(a) ? b : a))}** (strictest)` : ""
           }`,
           ...r.findings.map((f) => `- \`${f.id}\` ${f.severity === "blocking" ? "⛔ " : ""}${f.text}`),

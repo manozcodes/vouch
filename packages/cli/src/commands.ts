@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   draftContract,
   analyzeImpact,
+  reusableReviews,
   findExistingTests,
   interviewQuestions,
   parseJUnit,
@@ -27,7 +28,7 @@ import {
   type ProofPacket,
 } from "@vouchdev/spec";
 import { costLine, estimateUsd, withProgress, type Ctx } from "./context.ts";
-import { cacheDraft, cachePacket, readGuidance, recordWrittenTests } from "./learn.ts";
+import { cacheDraft, cachedPacket, cachePacket, readGuidance, recordWrittenTests } from "./learn.ts";
 import { trustedConfig } from "./trusted.ts";
 import { fetchIssue, slugify, type Request } from "./issue.ts";
 import { INTENTS_DIR, LocalRepo, VOUCH_DIR } from "./repo.ts";
@@ -335,6 +336,11 @@ export interface VerifyOptions {
   /** Refuse diffs larger than this (KB) before any model call. Default 300. */
   maxDiffKb?: number;
   /**
+   * Re-run the verifier and only the specialists that found something blocking last time; carry
+   * the clean ones over. For an agent's fix loop. The packet can't earn auto; CI runs in full.
+   */
+  recheck?: boolean;
+  /**
    * The branch name to match contracts against. CI checks out a detached merge commit, where git
    * can't tell the branch, so the Action passes the PR's head branch here.
    */
@@ -396,6 +402,14 @@ export async function verify(
   // How much checking this change gets, decided from the policy before any model call.
   const plan = reviewersFor(policy.policy, contract.risk, diffKb);
   ctx.log(`  checks: verifier${plan.roles.length ? ` + ${plan.roles.join(", ")}` : " only"} (${plan.reason})`);
+  const reuse = opts.recheck ? reusableReviews(cachedPacket(repo, contract.id)?.reviews, plan.roles) : [];
+  if (opts.recheck) {
+    ctx.log(
+      reuse.length
+        ? `  recheck: reusing ${reuse.map((r) => r.role).join(", ")} (nothing blocking last time); re-running the rest`
+        : "  recheck: nothing to reuse from the last run; checking in full",
+    );
+  }
   // The judged contract is reported on its own (new or changed); other .vouch/ edits are config changes.
   const vouchFiles = repo.vouchFilesChanged(mergeBase).filter((f) => f !== path);
   if (vouchFiles.includes(".vouch/policy.yml")) {
@@ -404,7 +418,7 @@ export async function verify(
   const head = repo.head();
   const { packet, usage } = await withProgress(ctx, "Verifying", () =>
     verifyChange(
-      { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests, impact, guidance: readGuidance(repo, "verification", trusted), contractCheck: check, newContractNeedsReview: opts.newContractNeedsReview ?? false, policy, vouchFiles, reviewers: plan.roles, council: plan.council, checks: { depth: plan.depth, reason: plan.reason }, ...(testRun ? { testRun } : {}) },
+      { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests, impact, guidance: readGuidance(repo, "verification", trusted), contractCheck: check, newContractNeedsReview: opts.newContractNeedsReview ?? false, policy, vouchFiles, reviewers: plan.roles, council: plan.council, reuse, checks: { depth: plan.depth, reason: plan.reason }, ...(testRun ? { testRun } : {}) },
       ctx.llm,
     ),
   );

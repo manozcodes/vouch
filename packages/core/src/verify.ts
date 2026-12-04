@@ -98,6 +98,11 @@ export interface VerifyInput {
   vouchFiles?: string[];
   /** Specialist reviewers to run alongside the verifier (see reviewers.ts). None by default. */
   reviewers?: ReviewerRole[];
+  /**
+   * Reviews from an earlier run to carry over instead of running those roles again (see
+   * reusableReviews). For an agent's fix loop; a packet with reused reviews can't earn auto.
+   */
+  reuse?: SpecialistReview[];
   /** Independent seats for the side-effects risk call (see the policy's verification.council). */
   council?: { seats: number; models: string[] };
   /** Why these reviewers (see reviewersFor). Recorded in the packet. */
@@ -133,9 +138,11 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
 
   // The verifier and the parallel specialists read the same change at the same time.
   const roles = [...new Set(input.reviewers ?? [])];
+  const reused = (input.reuse ?? []).filter((r) => roles.includes(r.role) && r.role !== "test-strength");
+  const reusedRoles = new Set(reused.map((r) => r.role));
   const [main, specialists] = await Promise.all([
     structuredCall(VerifierOutput, { system: SYSTEM, user }, opts),
-    runParallelSpecialists(roles, user, opts, input.council),
+    runParallelSpecialists(roles.filter((r) => !reusedRoles.has(r)), user, opts, input.council),
   ]);
   const { data, model } = main;
   const usage = { ...main.usage };
@@ -144,7 +151,9 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
     usage.outputTokens += u.outputTokens;
   };
   for (const s of specialists) addUsage(s.usage);
-  const reviews: SpecialistReview[] = specialists.map((s) => s.review);
+  const reviews: SpecialistReview[] = [...specialists.map((s) => s.review), ...reused.map((r) => ({ ...r, reused: true }))];
+  // Keep the policy's order (security, side effects, test strength) whichever ran.
+  reviews.sort((a, b) => roles.indexOf(a.role) - roles.indexOf(b.role));
 
   const byId = new Map(data.criteria.map((c) => [c.id, c]));
   const missing = input.contract.criteria.filter((c) => !byId.has(c.id)).map((c) => c.id);
@@ -198,7 +207,10 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
   // The stricter of the declared and assessed risk wins: a contract can't talk its way out of review.
   const order = { low: 0, medium: 1, high: 2 } as const;
   // The strictest of the declared risk, the verifier's call and the side-effects reviewer's wins.
-  const side = specialists.find((s) => s.sideEffects)?.sideEffects;
+  const reusedSide = reused.find((r) => r.role === "side-effects");
+  const side =
+    specialists.find((s) => s.sideEffects)?.sideEffects ??
+    (reusedSide?.tier ? { tier: reusedSide.tier, reasons: reusedSide.findings.map((f) => f.text), blastRadius: [] as string[] } : undefined);
   const tier = [data.risk.tier, input.contract.risk, ...(side ? [side.tier] : [])].reduce((a, b) => (order[b] > order[a] ? b : a));
   const risk = {
     ...data.risk,
@@ -231,6 +243,7 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
         ...(input.contractCheck ? { contractStatus: input.contractCheck.status } : {}),
         ...(input.contract.review ? { contractReview: input.contract.review } : {}),
         ...(input.testRun ? { testRun: { failed: input.testRun.failed } } : {}),
+        ...(reused.length ? { reusedReviews: reused.map((r) => r.role) } : {}),
         policy: input.policy.policy,
         source: input.policy.source,
       })

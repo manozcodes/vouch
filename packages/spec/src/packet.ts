@@ -80,6 +80,13 @@ export const SpecialistReview = z.object({
   model: z.string(),
   /** Ids: X1… security, E1… side effects, W1… test strength. */
   findings: z.array(z.object({ id: z.string(), severity: z.enum(["blocking", "note"]), text: z.string() })),
+  /** Side effects only: the risk call this review made (the strictest seat's). */
+  tier: RiskTier.optional(),
+  /**
+   * Carried over from an earlier run of this contract (vouch verify --recheck) instead of run
+   * again. Only reviews that found nothing blocking are ever reused.
+   */
+  reused: z.boolean().optional(),
   /** Side effects only: each independent seat's risk call, in seat order. The strictest wins. */
   votes: z.array(z.object({ seat: z.number().int().positive(), model: z.string(), tier: RiskTier })).optional(),
 });

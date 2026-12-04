@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -457,6 +457,43 @@ describe("vouch verify", () => {
     expect(packet.outcome).toMatchObject({ decision: "needs-you", mode: "live", source: "target-branch", overrides: [] });
     expect(packet.outcome?.reasons).toEqual(expect.arrayContaining([expect.stringMatching(/^payments: src\/billing\/refund\.ts/), "vouch-config: .vouch/policy.yml"]));
     expect(h.log.join("\n")).toContain("this change edits .vouch/policy.yml");
+  });
+
+  it("--recheck re-runs the verifier and only the reviewers that blocked last time", async () => {
+    git(root, "stash", "-u", "-q");
+    git(root, "checkout", "-q", "main");
+    write(root, ".vouch/policy.yml", "policy: 1\nverification:\n  medium: [security, side-effects]\n  council:\n    seats: 1\n");
+    git(root, "add", ".vouch/policy.yml");
+    git(root, "commit", "-q", "-m", "policy");
+    git(root, "checkout", "-q", "feat/7-refunds");
+    git(root, "merge", "-q", "main");
+    git(root, "stash", "pop", "-q");
+    const blocking = { findings: [{ severity: "blocking", file: "src/billing/refund.ts", text: "no amount check" }] };
+    const side = { tier: "medium", reasons: ["touches refunds"], blastRadius: [] };
+
+    const first = fakeModel(verdict("proven"), blocking, side);
+    expect(await main(["verify", "--json", "--fail-on", "never"], harness(root, first.client).ctxFor)).toBe(0);
+    expect(first.prompts).toHaveLength(3);
+
+    // The agent fixes the security finding and rechecks: verifier + security only.
+    const second = fakeModel(verdict("proven"), { findings: [] });
+    const h = harness(root, second.client);
+    expect(await main(["verify", "--json", "--fail-on", "never", "--recheck"], h.ctxFor)).toBe(0);
+    expect(second.prompts).toHaveLength(2);
+    expect(h.log.join("\n")).toContain("recheck: reusing side-effects (nothing blocking last time); re-running the rest");
+    const packet = JSON.parse(h.out[0]!);
+    expect(packet.reviews.map((r: { role: string; reused?: boolean }) => [r.role, r.reused ?? false])).toEqual([
+      ["security", false],
+      ["side-effects", true],
+    ]);
+
+    // Without a cached packet there's nothing to reuse: a full run.
+    const third = fakeModel(verdict("proven"), { findings: [] }, side);
+    const fresh = harness(root, third.client);
+    rmSync(join(root, ".vouch/.cache"), { recursive: true });
+    expect(await main(["verify", "--json", "--fail-on", "never", "--recheck"], fresh.ctxFor)).toBe(0);
+    expect(third.prompts).toHaveLength(3);
+    expect(fresh.log.join("\n")).toContain("recheck: nothing to reuse from the last run; checking in full");
   });
 
   it("flags a contract that only exists in the change when review is required", async () => {

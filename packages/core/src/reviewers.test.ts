@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import type Anthropic from "@anthropic-ai/sdk";
-import { parseContract, type IntentContract } from "@vouchdev/spec";
+import { DEFAULT_POLICY, parseContract, type IntentContract } from "@vouchdev/spec";
 import { describe, expect, it } from "vitest";
-import { findingById, renderPacketMarkdown, verifyChange } from "./index.ts";
+import { findingById, renderPacketMarkdown, reusableReviews, verifyChange } from "./index.ts";
 
 const contract: IntentContract = {
   ...parseContract(readFileSync(new URL("../../../examples/intents/142-refund-flow.md", import.meta.url), "utf8")),
@@ -131,5 +131,40 @@ describe("specialist reviewers", () => {
     const { client } = fake(verifier(), { tier: "low", reasons: [], blastRadius: [] });
     const { packet } = await verifyChange({ contract, diff: DIFF, subject: { repo: "acme/shop" }, reviewers: ["side-effects"] }, { client });
     expect(packet.reviews![0]!.votes).toBeUndefined();
+  });
+
+  it("on a recheck, carry over clean reviews and re-run the rest; a reused review can't earn auto", async () => {
+    const previous = [
+      { role: "security" as const, model: "m", findings: [{ id: "X1", severity: "blocking" as const, text: "was blocking" }] },
+      { role: "side-effects" as const, model: "m", tier: "medium" as const, findings: [{ id: "E1", severity: "note" as const, text: "touches ledger" }] },
+      { role: "test-strength" as const, model: "m", findings: [] },
+    ];
+    expect(reusableReviews(previous, ["security", "side-effects", "test-strength"]).map((r) => r.role)).toEqual(["side-effects"]);
+    expect(reusableReviews(previous, ["security"])).toEqual([]); // not asked for this time
+
+    // Security had a blocking finding: it runs again. Side effects was clean: reused. Test strength always runs.
+    const { client, calls } = fake(verifier(), { findings: [] }, strength);
+    const { packet } = await verifyChange(
+      {
+        contract,
+        diff: DIFF,
+        subject: { repo: "acme/shop" },
+        reviewers: ["security", "side-effects", "test-strength"],
+        reuse: reusableReviews(previous, ["security", "side-effects", "test-strength"]),
+        testRun: { passed: 1, failed: 0, skipped: 0, failing: [], skippedNames: [], cases: [] },
+        policy: { policy: DEFAULT_POLICY, source: "defaults" },
+      },
+      { client },
+    );
+    expect(calls.map((c) => c.system.slice(0, 30))).toEqual([expect.stringMatching(/^You are Vouch's independent/), expect.stringMatching(/^You are a security reviewer/), expect.stringMatching(/^You are a test-strength/)]);
+    expect(packet.reviews!.map((r) => [r.role, r.reused ?? false])).toEqual([
+      ["security", false],
+      ["side-effects", true],
+      ["test-strength", false],
+    ]);
+    expect(packet.risk.tier).toBe("medium"); // the reused risk call still counts
+    expect(packet.risk.reasons).toContain("touches ledger");
+    expect(packet.outcome!.decision).not.toBe("auto");
+    expect(renderPacketMarkdown(packet, contract)).toContain("**Side effects** (reused from the previous run; nothing blocking then)");
   });
 });
