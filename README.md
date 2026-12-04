@@ -8,7 +8,7 @@
 
 You write down what a change should do (an **Intent Contract**). You or any agent does the work. Vouch checks the result against the contract and gives you a **Proof Packet**: which criteria are proven by tests, what could break, and what's out of scope, so you can sign off in a minute.
 
-Vouch works with any language or stack, runs locally or as a GitHub Action, and learns your team's conventions over time (only with your approval).
+Vouch works with any language or stack, runs locally or as a GitHub Action, and learns your team's conventions over time (only with your approval). It is built from research-backed agent patterns (a separate verifier, specialist reviewers, independent risk calls, best of N, lanes, verbatim instructions); [docs/why-it-works.md](docs/why-it-works.md) says which and why.
 
 ## Quick start
 
