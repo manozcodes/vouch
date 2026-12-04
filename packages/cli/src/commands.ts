@@ -25,7 +25,7 @@ import {
   type IntentContract,
   type ProofPacket,
 } from "@vouchdev/spec";
-import { costLine, withProgress, type Ctx } from "./context.ts";
+import { costLine, estimateUsd, withProgress, type Ctx } from "./context.ts";
 import { cacheDraft, cachePacket, readGuidance, recordWrittenTests } from "./learn.ts";
 import { trustedConfig } from "./trusted.ts";
 import { fetchIssue, slugify, type Request } from "./issue.ts";
@@ -402,6 +402,8 @@ export async function verify(
     }
   }
 
+  const usd = estimateUsd(total, packet.verifier.model, resolveBackend(ctx.llm));
+  packet.cost = { ...total, ...(usd !== undefined ? { usd: Math.round(usd * 10000) / 10000 } : {}) };
   cachePacket(repo, packet); // for `vouch feedback <finding-id>` and outcome tracking
   ctx.out(opts.json ? JSON.stringify(packet, null, 2) : renderPacketMarkdown(packet, contract));
   if (opts.out) {

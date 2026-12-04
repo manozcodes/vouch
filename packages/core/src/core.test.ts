@@ -130,6 +130,43 @@ describe("renderPacketMarkdown", () => {
     expect(md.indexOf("**Risk: high**")).toBeGreaterThan(0);
     expect(md.indexOf("**Risk: high**")).toBeLessThan(md.indexOf("| ✅ proven"));
   });
+
+  it("leads with the decision and one line of why, and folds the rest, opening what holds the problem", async () => {
+    const { packet } = await verifyChange(
+      { contract, diff: DIFF, subject: { repo: "acme/shop", pr: 7 } },
+      { client: fakeClient(verifierResponse(goodOutput)) },
+    );
+    packet.cost = { inputTokens: 12000, outputTokens: 800, usd: 0.064 };
+    packet.outcome = { decision: "needs-you", mode: "live", reasons: ["verdict is fail", "high-risk change"], overrides: [{ rule: "ci", reason: "our CI files are generated" }], source: "target-branch" };
+    const md = renderPacketMarkdown(packet, contract);
+    const [title, , facts, , why] = md.split("\n");
+    expect(title).toBe("## 🔴 Needs you — Partial refunds from the order page");
+    expect(facts).toMatch(/^\*\*⛔ Not vouched\*\* · High risk · \d\/\d criteria proven · \d+ files? · ~\$0\.06$/);
+    // "high-risk change" is one of the verdict's own reasons, so it isn't repeated after them.
+    expect(why).toMatch(/^\*\*Why a person:\*\* verdict is fail \(.*high-risk change\)$/);
+    expect(why!.match(/high-risk change/g)).toHaveLength(1);
+    expect(md).toContain("**⚠ Rules turned off by this repo's policy:** `ci` (our CI files are generated)");
+    expect(md).not.toContain("Shadow mode");
+    // Problems open by themselves: high risk, the out-of-scope file, and the weak and unproven criteria.
+    expect(md).toContain("<details open><summary><b>What could break</b>");
+    expect(md).toContain("<details open><summary><b>Scope</b>: ");
+    expect(md).toContain("<details open><summary><b>Criteria</b>: 1 proven · 1 weak · 1 unproven</summary>");
+    expect(md).toContain("12,000 in / 800 out tokens");
+    // The summary sits under the headline, before any fold.
+    expect(md.indexOf(packet.summary)).toBeLessThan(md.indexOf("<details"));
+  });
+
+  it("says why an auto decision is safe, and falls back to the verdict without a policy", async () => {
+    const { packet } = await verifyChange(
+      { contract, diff: DIFF, subject: { repo: "acme/shop", pr: 7 } },
+      { client: fakeClient(verifierResponse(goodOutput)) },
+    );
+    expect(renderPacketMarkdown(packet, contract).split("\n")[0]).toBe(`## ${packet.verdict === "fail" ? "⛔ Not vouched" : packet.verdict === "attention" ? "⚠️ Needs attention" : "✅ Vouched"} — Partial refunds from the order page`);
+    packet.outcome = { decision: "auto", mode: "shadow", reasons: [], overrides: [], source: "defaults" };
+    const md = renderPacketMarkdown(packet, contract);
+    expect(md.split("\n")[0]).toBe("## 🟢 Auto-merge OK — Partial refunds from the order page");
+    expect(md).toContain("**Why:** every criterion is proven by tests that ran and passed");
+  });
 });
 
 describe("summarizeLayout", () => {

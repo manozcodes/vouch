@@ -1,92 +1,161 @@
 import type { IntentContract, ProofPacket } from "@vouchdev/spec";
 
 const VERDICT = { pass: "✅ Vouched", attention: "⚠️ Needs attention", fail: "⛔ Not vouched" } as const;
+const OUTCOME = { auto: "🟢 Auto-merge OK", sample: "🟡 Merge, then sample", "needs-you": "🔴 Needs you" } as const;
 const STATUS = { proven: "✅ proven", weak: "🟡 weak", unproven: "❌ unproven" } as const;
 
-const OUTCOME = { auto: "🟢 Auto-merge OK", sample: "🟡 Merge, then sample", "needs-you": "🔴 Needs you" } as const;
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const html = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+
+/** A folded section. GitHub renders markdown inside only with a blank line after <summary>. */
+function fold(summary: string, body: string[], open = false): string[] {
+  return [`<details${open ? " open" : ""}><summary>${summary}</summary>`, "", ...body, "", "</details>", ""];
+}
 
 /**
- * The first lines of a packet: what the merge policy decides, at a glance. Shadow mode says
- * "would", because it only reports; the team still merges by hand.
+ * The first lines of a packet, readable in 30 seconds: the decision, the facts behind it, and one
+ * line of why. Shadow mode says "would", because it only reports; the team still merges by hand.
  */
-export function renderOutcomeHeadline(packet: ProofPacket): string[] {
+export function renderOutcomeHeadline(packet: ProofPacket, title: string): string[] {
   const o = packet.outcome;
-  if (!o) return [];
   const proven = packet.criteria.filter((c) => c.status === "proven").length;
-  const head = `### ${OUTCOME[o.decision]}${o.mode === "shadow" ? " (shadow: what Vouch would decide; nothing is gated)" : ""}`;
-  const facts = `${packet.risk.tier[0]!.toUpperCase()}${packet.risk.tier.slice(1)} risk · ${proven}/${packet.criteria.length} criteria proven · policy from ${o.source === "defaults" ? "built-in defaults" : "the target branch"}`;
-  const why =
-    o.decision === "auto"
-      ? "**Why:** every criterion is proven by tests that ran and passed, the risk is low, and no rule asks for a person."
-      : `**Why not ${o.decision === "sample" ? "auto" : "auto or sample"}:** ${o.reasons.join("; ")}`;
+  const tier = `${packet.risk.tier[0]!.toUpperCase()}${packet.risk.tier.slice(1)} risk`;
+  const facts = [
+    ...(o ? [`**${VERDICT[packet.verdict]}**`] : []),
+    tier,
+    `${proven}/${packet.criteria.length} criteria proven`,
+    plural(packet.scope.filesChanged, "file"),
+    ...(packet.cost?.usd !== undefined ? [`~$${packet.cost.usd.toFixed(2)}`] : []),
+  ].join(" · ");
+
+  // The verdict's own reasons explain "verdict is attention"; show them in place of that line.
+  const verdictWhy = packet.verdictReasons.length ? `verdict is ${packet.verdict} (${packet.verdictReasons.join("; ")})` : `verdict is ${packet.verdict}`;
+  const why = !o
+    ? packet.verdictReasons.length
+      ? packet.verdictReasons.join("; ")
+      : "every criterion is proven by a test in the change, in scope, not high risk."
+    : o.decision === "auto"
+      ? "every criterion is proven by tests that ran and passed, the risk is low, and no rule asks for a person."
+      : o.reasons
+          .filter((r) => !packet.verdictReasons.includes(r)) // already said inside the verdict's reasons
+          .map((r) => (r === `verdict is ${packet.verdict}` ? verdictWhy : r))
+          .join("; ");
+  const whyLabel = !o ? "Why" : o.decision === "auto" ? "Why" : o.decision === "sample" ? "Why not auto" : "Why a person";
+
   return [
-    head,
+    `## ${o ? OUTCOME[o.decision] : VERDICT[packet.verdict]} — ${title}`,
+    ...(o?.mode === "shadow" ? ["<sub>Shadow mode: what Vouch would decide. Nothing is gated yet.</sub>"] : []),
+    "",
     facts,
     "",
-    why,
-    ...(o.overrides.length ? ["", `**⚠ Rules turned off by this repo's policy:** ${o.overrides.map((r) => `\`${r.rule}\` (${r.reason})`).join("; ")}`] : []),
-    "",
-    "---",
+    `**${whyLabel}:** ${why}`,
+    ...(o?.overrides.length ? ["", `**⚠ Rules turned off by this repo's policy:** ${o.overrides.map((r) => `\`${r.rule}\` (${r.reason})`).join("; ")}`] : []),
     "",
   ];
 }
 
-/** Markdown Proof Packet, as posted on a PR. Designed to be read in ~60 seconds. */
+/**
+ * Markdown Proof Packet, as posted on a PR. The decision, its facts and one line of why come
+ * first; everything else is folded. A section opens by itself when it holds the problem.
+ */
 export function renderPacketMarkdown(packet: ProofPacket, contract: IntentContract): string {
   const textById = new Map(contract.criteria.map((c) => [c.id, c.text]));
   const esc = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
-  const lines = [
-    ...renderOutcomeHeadline(packet),
-    `## ${VERDICT[packet.verdict]} — ${contract.title}`,
-    "",
-    packet.summary,
-    "",
-    // Risk leads: in backtests, rollbacks came from side effects more often than from unmet criteria.
-    `**Risk: ${packet.risk.tier}**`,
-    // Finding ids (R1, S1, T1…) let reviewers confirm or dismiss one: `vouch feedback R2 dismiss "reason"`.
-    ...packet.risk.reasons.map((r, i) => `- \`R${i + 1}\` ${r.trim().replace(/[.;]+$/, "")}`),
-    ...(packet.risk.blastRadius.length ? ["", "**Could break:**", ...packet.risk.blastRadius.map((b) => `- ${b}`)] : []),
-    ...(packet.risk.signals?.length ? ["", "**Side-effect signals** (computed):", ...packet.risk.signals.map((s, i) => `- \`S${i + 1}\` ${s}`)] : []),
-    ...(packet.risk.dependents?.length
-      ? [
-          "",
-          "**Used elsewhere** (computed): " +
-            packet.risk.dependents
-              .slice(0, 5)
-              .map((d) => `\`${d.name}\` in ${d.count} file${d.count === 1 ? "" : "s"}`)
-              .join(" · "),
-        ]
-      : []),
-    "",
-    ...(packet.verdictReasons.length ? ["**Why this verdict:** " + packet.verdictReasons.join("; "), ""] : []),
-    ...(packet.contractCheck?.status === "changed"
-      ? [`**⚠ Contract edited in this change.** Judged against the version on \`${packet.contractCheck.ref ?? "the target branch"}\`. Edits to review:`, ...packet.contractCheck.edits.map((e) => `- ${e}`), ""]
-      : packet.contractCheck?.status === "new"
-        ? ["**New contract.** It only exists in this change, so nobody has reviewed it yet: read it before trusting this packet.", ""]
-        : []),
-    ...(packet.testRun
-      ? [`**CI test results:** ${packet.testRun.passed} passed · ${packet.testRun.failed} failed · ${packet.testRun.skipped} skipped${packet.testRun.failing.length ? ` — failed: ${packet.testRun.failing.slice(0, 5).map((n) => `\`${n}\``).join(", ")}` : ""}`, ""]
-      : []),
-    "| | Criterion | Evidence |",
-    "|---|---|---|",
-    ...packet.criteria.map((c) => {
-      const ev = c.evidence.length
-        ? c.evidence.map((e) => `\`${e.file}\`${e.test ? ` › ${e.test}` : ""}`).join("<br>")
-        : "—";
-      return `| ${STATUS[c.status]} | **${c.id}** ${esc(textById.get(c.id) ?? "")} | ${ev} |`;
-    }),
-    "",
-    packet.scope.checked
-      ? `**Scope:** ${packet.scope.filesChanged} files changed · ${packet.scope.outOfScope.length} outside scope${packet.scope.outOfScopeSupport?.length ? ` (+${packet.scope.outOfScopeSupport.length} test/support file(s), not counted)` : ""}${packet.scope.denied.length ? ` · ${packet.scope.denied.length} DENIED` : ""}`
-      : `**Scope:** ${packet.scope.filesChanged} files changed · no scope declared`,
-    ...[...packet.scope.denied.map((f) => `- ⛔ \`${f}\``), ...packet.scope.outOfScope.map((f) => `- \`${f}\``)],
-    "",
-    ...(packet.suggestedTests?.length
-      ? [
-          `**Missing tests:** ${packet.suggestedTests.length} drafted for unproven criteria. They are not evidence until they run and pass.`,
-          "",
-          ...packet.suggestedTests.flatMap((t) => [
-            `<details><summary><code>T${packet.suggestedTests!.indexOf(t) + 1}</code> ${t.criterionIds.join(", ")} · <code>${t.path}</code> — ${t.note.replace(/</g, "&lt;")}</summary>`,
+  const { risk, scope, criteria } = packet;
+  const lines: string[] = [...renderOutcomeHeadline(packet, contract.title), packet.summary, ""];
+
+  // Contract edits can loosen the rules: always shown, never folded away.
+  if (packet.contractCheck?.status === "changed") {
+    lines.push(
+      ...fold(
+        "<b>⚠ Contract edited in this change</b>",
+        [`Judged against the version on \`${packet.contractCheck.ref ?? "the target branch"}\`. Edits to review:`, ...packet.contractCheck.edits.map((e) => `- ${e}`)],
+        true,
+      ),
+    );
+  }
+
+  // Risk leads: in backtests, rollbacks came from side effects more often than from unmet criteria.
+  const breakCount = risk.reasons.length + (risk.signals?.length ?? 0);
+  lines.push(
+    ...fold(
+      `<b>What could break</b> (${breakCount}) · ${risk.tier} risk`,
+      [
+        `**Risk: ${risk.tier}**`,
+        // Finding ids (R1, S1, T1…) let reviewers confirm or dismiss one: `vouch feedback R2 dismiss "reason"`.
+        ...risk.reasons.map((r, i) => `- \`R${i + 1}\` ${r.trim().replace(/[.;]+$/, "")}`),
+        ...(risk.blastRadius.length ? ["", "**Could break:**", ...risk.blastRadius.map((b) => `- ${b}`)] : []),
+        ...(risk.signals?.length ? ["", "**Side-effect signals** (computed):", ...risk.signals.map((s, i) => `- \`S${i + 1}\` ${s}`)] : []),
+        ...(risk.dependents?.length
+          ? [
+              "",
+              "**Used elsewhere** (computed): " +
+                risk.dependents
+                  .slice(0, 5)
+                  .map((d) => `\`${d.name}\` in ${plural(d.count, "file")}`)
+                  .join(" · "),
+            ]
+          : []),
+      ],
+      risk.tier === "high",
+    ),
+  );
+
+  const count = (s: string) => criteria.filter((c) => c.status === s).length;
+  const tally = [
+    count("proven") ? `${count("proven")} proven` : "",
+    count("weak") ? `${count("weak")} weak` : "",
+    count("unproven") ? `${count("unproven")} unproven` : "",
+  ].filter(Boolean);
+  lines.push(
+    ...fold(
+      `<b>Criteria</b>: ${tally.join(" · ")}`,
+      [
+        ...(packet.testRun
+          ? [
+              `**CI test results:** ${packet.testRun.passed} passed · ${packet.testRun.failed} failed · ${packet.testRun.skipped} skipped${packet.testRun.failing.length ? ` — failed: ${packet.testRun.failing.slice(0, 5).map((n) => `\`${n}\``).join(", ")}` : ""}`,
+              "",
+            ]
+          : []),
+        "| | Criterion | Evidence |",
+        "|---|---|---|",
+        ...criteria.map((c) => {
+          const ev = c.evidence.length ? c.evidence.map((e) => `\`${e.file}\`${e.test ? ` › ${e.test}` : ""}`).join("<br>") : "—";
+          return `| ${STATUS[c.status]} | **${c.id}** ${esc(textById.get(c.id) ?? "")} | ${ev} |`;
+        }),
+        "",
+        "**Verifier reasoning**",
+        ...criteria.map((c) => `- **${c.id}** (${c.status}): ${c.reasoning}`),
+      ],
+      criteria.some((c) => c.status !== "proven") || (packet.testRun?.failed ?? 0) > 0,
+    ),
+  );
+
+  const outside = scope.outOfScope.length + scope.denied.length;
+  const scopeLine = scope.checked
+    ? `${plural(scope.filesChanged, "file")} changed · ${scope.outOfScope.length} outside scope${scope.outOfScopeSupport?.length ? ` (+${scope.outOfScopeSupport.length} test/support file(s), not counted)` : ""}${scope.denied.length ? ` · ${scope.denied.length} DENIED` : ""}`
+    : `${plural(scope.filesChanged, "file")} changed · no scope declared`;
+  lines.push(
+    ...fold(
+      `<b>Scope</b>: ${scopeLine}`,
+      [
+        `**Scope:** ${scopeLine}`,
+        ...[...scope.denied.map((f) => `- ⛔ \`${f}\``), ...scope.outOfScope.map((f) => `- \`${f}\``)],
+        ...(scope.overFileLimit ? ["", "Over the contract's file limit."] : []),
+      ],
+      outside > 0 || scope.overFileLimit,
+    ),
+  );
+
+  if (packet.suggestedTests?.length || packet.manualChecks?.length) {
+    const tests = packet.suggestedTests ?? [];
+    lines.push(
+      ...fold(
+        `<b>Missing tests</b>: ${tests.length} drafted${packet.manualChecks?.length ? ` · ${plural(packet.manualChecks.length, "manual check")}` : ""}`,
+        [
+          ...(tests.length ? [`**Missing tests:** ${tests.length} drafted for unproven criteria. They are not evidence until they run and pass.`, ""] : []),
+          ...tests.flatMap((t, i) => [
+            `<details><summary><code>T${i + 1}</code> ${t.criterionIds.join(", ")} · <code>${t.path}</code> — ${html(t.note)}</summary>`,
             "",
             "```" + (t.path.split(".").pop() ?? ""),
             t.code.trimEnd(),
@@ -95,19 +164,14 @@ export function renderPacketMarkdown(packet: ProofPacket, contract: IntentContra
             "</details>",
             "",
           ]),
-        ]
-      : []),
-    ...(packet.manualChecks?.length
-      ? ["**Manual checks:**", ...packet.manualChecks.map((m) => `- **${m.criterionId}:** ${m.steps.replace(/\n/g, " ")}`), ""]
-      : []),
-    "<details><summary>Verifier reasoning</summary>",
-    "",
-    ...packet.criteria.map((c) => `- **${c.id}** (${c.status}): ${c.reasoning}`),
-    "",
-    "</details>",
-    "",
-    `<sub>Vouch ${packet.vouch} · contract \`${packet.contractId}\` · verifier ${packet.verifier.model}</sub>`,
-  ];
+          ...(packet.manualChecks?.length ? ["**Manual checks:**", ...packet.manualChecks.map((m) => `- **${m.criterionId}:** ${m.steps.replace(/\n/g, " ")}`)] : []),
+        ],
+      ),
+    );
+  }
+
+  const tokens = packet.cost ? ` · ${packet.cost.inputTokens.toLocaleString("en-US")} in / ${packet.cost.outputTokens.toLocaleString("en-US")} out tokens` : "";
+  lines.push(`<sub>Vouch ${packet.vouch} · contract \`${packet.contractId}\` · verifier ${packet.verifier.model}${tokens}</sub>`);
   return lines.join("\n");
 }
 

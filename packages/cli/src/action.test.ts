@@ -153,7 +153,10 @@ describe("runAction", () => {
     const gh = fakeGitHub();
     expect(await runAction(env(), ctxFor(fakeModel(verdict("unproven", "high"))), gh.impl)).toBe(1);
     const posted = JSON.parse(gh.calls.at(-1)!.body!).body as string;
-    expect(posted).toContain("⛔ Not vouched — Bump a");
+    // The decision leads; the verdict is the first fact under it.
+    expect(posted).toContain("## 🔴 Needs you — Bump a");
+    expect(posted).toContain("**⛔ Not vouched** · High risk · 0/1 criteria proven · 1 file");
+    expect(posted).toMatch(/\*\*Why a person:\*\* verdict is fail \(unproven criteria: AC1/);
     expect(readFileSync(summary, "utf8")).toContain("⛔ Not vouched");
 
     expect(await runAction(env({ failOn: "never" }), ctxFor(fakeModel(verdict("unproven", "high"))), fakeGitHub().impl)).toBe(0);
@@ -205,7 +208,7 @@ describe("runAction", () => {
       const gh = github();
       expect(await runAction(liveEnv(), ctxFor(fakeModel(proven("low"))), gh.impl)).toBe(0);
       const posted = JSON.parse(gh.calls.at(-1)!.body!).body as string;
-      expect(posted).toContain("🟡 Merge, then sample (shadow");
+      expect(posted).toContain("## 🟡 Merge, then sample — Bump a\n<sub>Shadow mode: what Vouch would decide.");
       expect(posted).toMatch(/no CI test results/);
       // The record comes first; the look-alike in the model-written summary is defused.
       expect(posted.split("\n")[1]).toBe(`<!-- vouch-outcome {"decision":"sample","mode":"shadow","headSha":"${HEAD}"} -->`);
