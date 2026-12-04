@@ -98,6 +98,8 @@ export interface VerifyInput {
   vouchFiles?: string[];
   /** Specialist reviewers to run alongside the verifier (see reviewers.ts). None by default. */
   reviewers?: ReviewerRole[];
+  /** Independent seats for the side-effects risk call (see the policy's verification.council). */
+  council?: { seats: number; models: string[] };
   /** Why these reviewers (see reviewersFor). Recorded in the packet. */
   checks?: { depth: "low" | "medium" | "high"; reason: string };
 }
@@ -133,7 +135,7 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
   const roles = [...new Set(input.reviewers ?? [])];
   const [main, specialists] = await Promise.all([
     structuredCall(VerifierOutput, { system: SYSTEM, user }, opts),
-    runParallelSpecialists(roles, user, opts),
+    runParallelSpecialists(roles, user, opts, input.council),
   ]);
   const { data, model } = main;
   const usage = { ...main.usage };

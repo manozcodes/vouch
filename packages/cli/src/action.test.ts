@@ -221,11 +221,11 @@ describe("runAction", () => {
       ...over,
     });
     const liveEnv = (over: Partial<ActionEnv> = {}): ActionEnv => ({ ...env(), headSha: HEAD, eventName: "pull_request", ...over });
-    /** A high-risk contract gets the specialist team: verifier, security, side effects, test strength. */
+    /** A high-risk contract gets the specialist team: verifier, security, three side-effects seats, test strength. */
     const team = (tier: string) => [
       proven(tier),
       { findings: [] },
-      { tier, reasons: [], blastRadius: [] },
+      ...[1, 2, 3].map(() => ({ tier, reasons: [], blastRadius: [] })),
       { criteria: [{ id: "AC1", provesIt: true, why: "asserts 2" }] },
     ];
 

@@ -23,14 +23,14 @@ new file mode 100644
 
 /** Fake client: returns outputs in call order and records each call's system prompt and user message. */
 function fake(...outputs: unknown[]) {
-  const calls: { system: string; user: string }[] = [];
+  const calls: { system: string; user: string; model: string }[] = [];
   const client = {
     beta: {
       messages: {
-        parse: async (req: { system: string | { text: string }[]; messages: { content: string }[] }) => {
+        parse: async (req: { model: string; system: string | { text: string }[]; messages: { content: string }[] }) => {
           const system = typeof req.system === "string" ? req.system : req.system.map((s) => s.text).join("");
-          calls.push({ system, user: req.messages[0]!.content });
-          return { model: "claude-opus-5-5", stop_reason: "end_turn", stop_details: null, parsed_output: outputs.shift(), usage: { input_tokens: 10, output_tokens: 5 } };
+          calls.push({ system, user: req.messages[0]!.content, model: req.model });
+          return { model: req.model, stop_reason: "end_turn", stop_details: null, parsed_output: outputs.shift(), usage: { input_tokens: 10, output_tokens: 5 } };
         },
       },
     },
@@ -103,5 +103,33 @@ describe("specialist reviewers", () => {
     expect(calls).toHaveLength(2); // no proven claims, so no test-strength call
     expect(packet.verdictReasons.join(" ")).not.toContain("security finding");
     expect(packet.reviews!.map((r) => r.role)).toEqual(["security"]);
+  });
+
+  it("make the side-effects risk call by independent seats, and the strictest call wins", async () => {
+    const seat = (tier: string, reason: string) => ({ tier, reasons: [reason], blastRadius: [] });
+    const { client, calls } = fake(verifier(), seat("low", "a"), seat("high", "b"), seat("medium", "a"));
+    const { packet, usage } = await verifyChange(
+      { contract, diff: DIFF, subject: { repo: "acme/shop" }, reviewers: ["side-effects"], council: { seats: 3, models: ["claude-opus-5-5", "claude-sonnet-5-5"] } },
+      { client },
+    );
+    // Same question to every seat; models cycle across seats.
+    expect(calls.slice(1).map((c) => c.model)).toEqual(["claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]);
+    expect(new Set(calls.slice(1).map((c) => c.user)).size).toBe(1);
+    expect(usage).toEqual({ inputTokens: 40, outputTokens: 20 });
+    const review = packet.reviews!.find((r) => r.role === "side-effects")!;
+    expect(review.votes).toEqual([
+      { seat: 1, model: "claude-opus-5-5", tier: "low" },
+      { seat: 2, model: "claude-sonnet-5-5", tier: "high" },
+      { seat: 3, model: "claude-opus-5-5", tier: "medium" },
+    ]);
+    expect(packet.risk.tier).toBe("high");
+    expect(review.findings.map((f) => f.text)).toEqual(["a", "b"]); // one seat's worry is enough to list it, once
+    expect(renderPacketMarkdown(packet, contract)).toContain("risk calls from 3 independent seats: low, high, medium → **high** (strictest)");
+  });
+
+  it("with one seat, record no votes", async () => {
+    const { client } = fake(verifier(), { tier: "low", reasons: [], blastRadius: [] });
+    const { packet } = await verifyChange({ contract, diff: DIFF, subject: { repo: "acme/shop" }, reviewers: ["side-effects"] }, { client });
+    expect(packet.reviews![0]!.votes).toBeUndefined();
   });
 });

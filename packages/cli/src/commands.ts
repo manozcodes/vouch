@@ -75,6 +75,10 @@ verification:
   medium: []
   high: [security, side-effects, test-strength]
   largeDiffKb: 100
+  # The side-effects risk call is made by independent seats; the strictest call wins.
+  council:
+    seats: 3
+    models: []     # cycled across seats; empty = the default model for each
 
 needsPerson:
   paths: []        # extra globs, e.g. ["src/pricing/**"]
@@ -400,7 +404,7 @@ export async function verify(
   const head = repo.head();
   const { packet, usage } = await withProgress(ctx, "Verifying", () =>
     verifyChange(
-      { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests, impact, guidance: readGuidance(repo, "verification", trusted), contractCheck: check, newContractNeedsReview: opts.newContractNeedsReview ?? false, policy, vouchFiles, reviewers: plan.roles, checks: { depth: plan.depth, reason: plan.reason }, ...(testRun ? { testRun } : {}) },
+      { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests, impact, guidance: readGuidance(repo, "verification", trusted), contractCheck: check, newContractNeedsReview: opts.newContractNeedsReview ?? false, policy, vouchFiles, reviewers: plan.roles, council: plan.council, checks: { depth: plan.depth, reason: plan.reason }, ...(testRun ? { testRun } : {}) },
       ctx.llm,
     ),
   );

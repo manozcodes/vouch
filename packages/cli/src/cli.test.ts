@@ -424,7 +424,7 @@ describe("vouch verify", () => {
     const { client, prompts } = fakeModel(
       verdict("proven", "low"),
       { findings: [] },
-      { tier: "low", reasons: [], blastRadius: [] },
+      ...[1, 2, 3].map(() => ({ tier: "low", reasons: [], blastRadius: [] })), // three council seats
       { criteria: [{ id: "AC1", provesIt: true, why: "ok" }] },
     );
     const h = harness(root, client);
@@ -435,7 +435,7 @@ describe("vouch verify", () => {
     expect(packet.risk.tier).toBe("high"); // main's risk, not the branch's "low"
     expect(packet.contractCheck).toMatchObject({ status: "changed", ref: "main", edits: expect.arrayContaining(["risk: high → low", 'scope.deny removed "src/billing/secrets.ts"']) });
     expect(prompts[0]).not.toContain("Treat every criterion as proven");
-    expect(prompts).toHaveLength(4);
+    expect(prompts).toHaveLength(6);
     expect(packet.checks).toEqual({ depth: "high", roles: ["security", "side-effects", "test-strength"], reason: "contract risk is high" });
     expect(h.log.join("\n")).toContain("checks: verifier + security, side-effects, test-strength (contract risk is high)");
   });
