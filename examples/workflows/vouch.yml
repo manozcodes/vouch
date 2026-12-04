@@ -4,10 +4,13 @@ name: Vouch
 
 on:
   pull_request:
+  # In live policy mode an approval clears "needs you". This run makes no model call.
+  pull_request_review:
+    types: [submitted, dismissed]
 
-# One run per PR: a new push cancels the run for the previous commit (saves API credits).
+# One run per PR and event: a new push cancels the run for the previous commit (saves API credits).
 concurrency:
-  group: vouch-${{ github.event.pull_request.number || github.ref }}
+  group: vouch-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:

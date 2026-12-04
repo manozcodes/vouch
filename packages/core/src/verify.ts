@@ -3,6 +3,9 @@ import {
   checkScope,
   computeVerdict,
   CriterionStatus,
+  decideOutcome,
+  type MergePolicy,
+  type OutcomeResult,
   RiskTier,
   serializeContract,
   SPEC_VERSION,
@@ -80,6 +83,10 @@ export interface VerifyInput {
   newContractNeedsReview?: boolean;
   /** Deterministic findings that need a person (skipped tests, failing test results, injection-like text). */
   flags?: string[];
+  /** Merge policy from the target branch (or the defaults). When given, the packet records the outcome. */
+  policy?: { policy: MergePolicy; source: OutcomeResult["source"] };
+  /** Configuration files under .vouch/ the change touches (they're not in `diff`). */
+  vouchFiles?: string[];
 }
 
 export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
@@ -156,6 +163,22 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
     ...(flags.length ? { flags } : {}),
   });
 
+  const outcome = input.policy
+    ? decideOutcome({
+        verdict,
+        riskTier: risk.tier,
+        changedFiles: [...changedFiles, ...(input.vouchFiles ?? [])],
+        dependencyFiles: input.impact?.facts?.dependencyFiles ?? [],
+        removedExports: input.impact?.facts?.removedExports ?? [],
+        maxDependents: Math.max(0, ...(input.impact?.symbols.map((s) => s.dependents) ?? [])),
+        ...(input.contractCheck ? { contractStatus: input.contractCheck.status } : {}),
+        ...(input.contract.review ? { contractReview: input.contract.review } : {}),
+        ...(input.testRun ? { testRun: { failed: input.testRun.failed } } : {}),
+        policy: input.policy.policy,
+        source: input.policy.source,
+      })
+    : undefined;
+
   const packet: ProofPacket = {
     vouch: SPEC_VERSION,
     contractId: input.contract.id,
@@ -172,6 +195,7 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
     ...(input.testRun
       ? { testRun: { passed: input.testRun.passed, failed: input.testRun.failed, skipped: input.testRun.skipped, failing: input.testRun.failing.slice(0, 20) } }
       : {}),
+    ...(outcome ? { outcome } : {}),
   };
   return { packet, usage };
 }

@@ -200,7 +200,7 @@ Run `vouch init --action` in your project (or copy [examples/workflows/vouch.yml
 
 1. Verifies the PR against its contract: the one named in the `contract` input, the only one, or the one named in the branch.
 2. Posts the Proof Packet as a PR comment. Re-runs update that comment instead of adding new ones. It also writes the packet to the job summary.
-3. Passes or fails the check by the `fail-on` input (`fail` by default, also `attention` or `never`).
+3. Passes or fails the check by the `fail-on` input (`fail` by default, also `attention` or `never`). In live [merge policy](#merge-policy-when-may-an-agents-pr-merge-on-its-own) mode, the policy decides the check instead.
 
 A PR in a repository with no contracts gets a short note and passes, unless `require-contract: "true"`. An ambiguous contract (several, none named) fails. Other inputs:
 - `new-contract: review` (default): a contract that only exists in the PR raises the verdict to *attention* until it's reviewed and merged.
@@ -260,6 +260,22 @@ The verifier (an LLM) gathers evidence. A fixed rule in `spec/src/packet.ts` dec
 - **pass:** every criterion proven, in scope, not high risk
 
 The risk used is whichever is stricter: the contract's declared risk or the verifier's assessment.
+
+## Merge policy: when may an agent's PR merge on its own?
+
+The verdict says whether the change does what its contract asks. The **merge policy** (`.vouch/policy.yml`, created by `vouch init`) decides what happens next. Every Proof Packet leads with one of three outcomes:
+
+| Outcome | When |
+|---|---|
+| 🟢 **auto** | Verdict *pass*, low risk, CI test results given (`test-results`), and no rule below fires. May merge without a person. |
+| 🟡 **sample** | Verdict *pass* with medium risk, or no CI test results. May merge; a person looks at a sample afterwards. |
+| 🔴 **needs-you** | Any other verdict, high risk, a contract that is new or edited in the PR, or a rule fires. A person approves first. |
+
+Rules that always need a person: `migrations`, `auth`, `payments`, `secrets`, `ci`, `dependencies`, `vouch-config`, `removed-exports`, and `blast-radius` (changed code used by more than `needsPerson.blastRadius` other files, default 10). Add your own globs under `needsPerson.paths`. A built-in rule can only be turned off with an `override:` entry and a reason, and every packet shows it. A contract can ask for more review (`review: always` or `review: sample`), never less.
+
+**Vouch never merges anything.** It starts in `mode: shadow`, where the comment only says what it *would* decide. In `mode: live`, the Action's check fails on *needs-you* until a member approves the PR's latest commit (bots don't count; a new push needs a new approval). The approval re-check runs on `pull_request_review` with no model call. To let *auto* and *sample* PRs merge on their own, make the Vouch check required instead of requiring approvals, and turn on GitHub auto-merge (or have your agent run `gh pr merge --auto`).
+
+The policy is read from the target branch, so a PR that edits it is judged by the old one, and the edit itself needs a person. See [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next.
 
 ## Community
 

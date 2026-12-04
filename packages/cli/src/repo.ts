@@ -89,6 +89,17 @@ export class LocalRepo extends GitReader {
     return { mergeBase, diff: tracked + untracked };
   }
 
+  /**
+   * Files under .vouch/ that this change touches (committed, uncommitted or untracked). `changeSince`
+   * leaves .vouch/ out of the diff the verifier reads, but the merge policy still needs to know
+   * when a change edits the configuration that judges it. Learning signals and the cache aren't config.
+   */
+  vouchFilesChanged(mergeBase: string): string[] {
+    const tracked = this.run("diff", "--name-only", "--no-color", mergeBase, "--", VOUCH_DIR).split("\n");
+    const untracked = this.run("ls-files", "--others", "--exclude-standard", "--full-name", "--", VOUCH_DIR).split("\n");
+    return [...new Set([...tracked, ...untracked].filter(Boolean))].filter((f) => !/^\.vouch\/(signals\.jsonl$|\.cache\/)/.test(f));
+  }
+
   /** Files tracked in the index, as repo-root-relative paths even when run from a subfolder. */
   trackedFiles(): string[] {
     return this.run("ls-files", "--full-name").split("\n").filter(Boolean);

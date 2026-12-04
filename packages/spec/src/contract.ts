@@ -54,6 +54,11 @@ export const IntentContract = z.object({
     .default({}),
   criteria: z.array(Criterion).min(1),
   source: ContractSource.optional(),
+  /**
+   * The least review this work gets, whatever the merge policy allows: "always" means a person
+   * approves every change, "sample" rules out auto-merge. It can only make the policy stricter.
+   */
+  review: z.enum(["always", "sample"]).optional(),
   /** Markdown body: background, constraints, links. Not in frontmatter. */
   context: z.string().default(""),
 });

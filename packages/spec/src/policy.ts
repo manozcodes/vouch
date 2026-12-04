@@ -1,0 +1,171 @@
+import picomatch from "picomatch";
+import { parse as parseYaml } from "yaml";
+import { z } from "zod";
+import type { ContractCheck, Verdict } from "./packet.ts";
+import type { RiskTier } from "./contract.ts";
+
+/**
+ * Merge policy: what a verified change is allowed to do next.
+ * - auto      – may merge without a person (the team's auto-merge does it; Vouch never merges)
+ * - sample    – may merge; a person samples it afterwards
+ * - needs-you – a person must approve before it merges
+ *
+ * Stored as `.vouch/policy.yml` and always read from the target branch, so a change can't
+ * loosen the policy that judges it. Contracts can only make it stricter (`review:`).
+ */
+export const POLICY_VERSION = 1;
+
+export const Outcome = z.enum(["auto", "sample", "needs-you"]);
+export type Outcome = z.infer<typeof Outcome>;
+
+/** shadow: report what the policy would decide, never gate on it. live: the check gates on it. */
+export const PolicyMode = z.enum(["shadow", "live"]);
+export type PolicyMode = z.infer<typeof PolicyMode>;
+
+/** Built-in "always needs a person" rules. Teams add paths; removing a rule needs an override with a reason. */
+export const RuleName = z.enum([
+  "migrations",
+  "auth",
+  "payments",
+  "secrets",
+  "ci",
+  "dependencies",
+  "vouch-config",
+  "removed-exports",
+  "blast-radius",
+]);
+export type RuleName = z.infer<typeof RuleName>;
+
+/** Path rules. `dependencies`, `removed-exports` and `blast-radius` come from computed impact instead. */
+export const RULE_PATHS: Partial<Record<RuleName, string[]>> = {
+  migrations: ["**/migrations/**", "**/migration/**", "**/db/migrate/**", "**/alembic/**", "**/*.sql", "**/schema.prisma"],
+  auth: ["**/auth/**", "**/authn/**", "**/authz/**", "**/authentication/**", "**/authorization/**", "**/oauth/**", "**/permissions/**"],
+  payments: ["**/payment/**", "**/payments/**", "**/billing/**", "**/checkout/**", "**/stripe/**", "**/invoices/**"],
+  secrets: ["**/.env", "**/.env.*", "**/secrets/**", "**/*.pem", "**/*.key", "**/credentials*"],
+  ci: [".github/**", ".gitlab-ci.yml", ".circleci/**", ".buildkite/**", "Jenkinsfile", "azure-pipelines.yml", "bitbucket-pipelines.yml"],
+  "vouch-config": [".vouch/**"],
+};
+
+export const MergePolicy = z
+  .object({
+    policy: z.literal(POLICY_VERSION),
+    mode: PolicyMode.default("shadow"),
+    needsPerson: z
+      .object({
+        /** Extra globs that always need a person, on top of the built-in rules. */
+        paths: z.array(z.string()).default([]),
+        /** Changed code referenced by more than this many other files needs a person. */
+        blastRadius: z.number().int().nonnegative().default(10),
+      })
+      .prefault({}),
+    /** Turning off a built-in rule is visible in every packet, with its reason. */
+    override: z
+      .array(z.object({ rule: RuleName, reason: z.string().trim().min(10, "say why in a sentence (at least 10 characters)") }))
+      .default([]),
+  })
+  .strict();
+export type MergePolicy = z.infer<typeof MergePolicy>;
+
+export const DEFAULT_POLICY: MergePolicy = MergePolicy.parse({ policy: POLICY_VERSION });
+
+export class PolicyParseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PolicyParseError";
+  }
+}
+
+export function parsePolicy(yamlText: string): MergePolicy {
+  let data: unknown;
+  try {
+    data = parseYaml(yamlText);
+  } catch (e) {
+    throw new PolicyParseError(`.vouch/policy.yml is not valid YAML: ${(e as Error).message}`);
+  }
+  const result = MergePolicy.safeParse(data ?? {});
+  if (!result.success) {
+    throw new PolicyParseError(
+      `.vouch/policy.yml is invalid:\n- ${result.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("\n- ")}`,
+    );
+  }
+  return result.data;
+}
+
+/** Recorded in the Proof Packet. */
+export const OutcomeResult = z.object({
+  decision: Outcome,
+  mode: PolicyMode,
+  /** Why it isn't one step more permissive; empty for auto. */
+  reasons: z.array(z.string()),
+  /** Built-in rules this team turned off, shown so a loosened gate is never silent. */
+  overrides: z.array(z.object({ rule: RuleName, reason: z.string() })).default([]),
+  /** Policy source: the target branch's file, or the built-in defaults. */
+  source: z.enum(["target-branch", "defaults"]),
+});
+export type OutcomeResult = z.infer<typeof OutcomeResult>;
+
+export interface OutcomeInput {
+  verdict: Verdict;
+  riskTier: RiskTier;
+  changedFiles: string[];
+  /** Computed by impact analysis: dependency manifests or lockfiles touched, public exports removed, widest reference count. */
+  dependencyFiles: string[];
+  removedExports: string[];
+  maxDependents: number;
+  contractStatus?: ContractCheck["status"];
+  /** The contract's own floor: it can ask for more review, never less. */
+  contractReview?: "always" | "sample";
+  /** CI test results, when given. Auto needs them: proof that the cited tests actually ran and passed. */
+  testRun?: { failed: number };
+  policy: MergePolicy;
+  source: OutcomeResult["source"];
+}
+
+/**
+ * Deterministic merge decision. The model gathers evidence; this rule decides, so the
+ * gate is auditable and stable. Each reason names what kept it from the next step up.
+ */
+export function decideOutcome(input: OutcomeInput): OutcomeResult {
+  const { policy } = input;
+  const off = new Set(policy.override.map((o) => o.rule));
+  const on = (rule: RuleName) => !off.has(rule);
+  const needs: string[] = [];
+
+  if (input.verdict !== "pass") needs.push(`verdict is ${input.verdict}`);
+  if (input.riskTier === "high") needs.push("high-risk change");
+  if (input.contractStatus === "new") needs.push("the contract is new in this change, so nobody has approved it yet");
+  if (input.contractStatus === "changed") needs.push("this change edits its own contract");
+  if (input.contractReview === "always") needs.push("the contract asks for a person to review every change");
+
+  for (const [rule, globs] of Object.entries(RULE_PATHS) as [RuleName, string[]][]) {
+    if (!on(rule)) continue;
+    const match = picomatch(globs, { dot: true });
+    const hits = input.changedFiles.filter((f) => match(f));
+    if (hits.length) needs.push(`${rule}: ${list(hits)}`);
+  }
+  if (policy.needsPerson.paths.length) {
+    const match = picomatch(policy.needsPerson.paths, { dot: true });
+    const hits = input.changedFiles.filter((f) => match(f));
+    if (hits.length) needs.push(`team rule (needsPerson.paths): ${list(hits)}`);
+  }
+  if (on("dependencies") && input.dependencyFiles.length) needs.push(`dependencies: ${list(input.dependencyFiles)}`);
+  if (on("removed-exports") && input.removedExports.length) needs.push(`removed-exports: ${list(input.removedExports)}`);
+  if (on("blast-radius") && input.maxDependents > policy.needsPerson.blastRadius) {
+    needs.push(`blast-radius: changed code is used in ${input.maxDependents} other files (limit ${policy.needsPerson.blastRadius})`);
+  }
+
+  const base = { mode: policy.mode, overrides: policy.override, source: input.source };
+  if (needs.length) return { decision: "needs-you", reasons: needs, ...base };
+
+  const sample: string[] = [];
+  if (input.riskTier === "medium") sample.push("medium risk");
+  if (!input.testRun) sample.push("no CI test results, so nothing shows the cited tests ran and passed (pass test-results to allow auto)");
+  if (input.contractReview === "sample") sample.push("the contract asks for at least a sampled review");
+  if (sample.length) return { decision: "sample", reasons: sample, ...base };
+
+  return { decision: "auto", reasons: [], ...base };
+}
+
+function list(items: string[]): string {
+  return items.length > 3 ? `${items.slice(0, 3).join(", ")} and ${items.length - 3} more` : items.join(", ");
+}

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { RiskTier, SPEC_VERSION } from "./contract.ts";
+import { OutcomeResult } from "./policy.ts";
 
 /**
  * proven   – a test in or touched by the change directly exercises the criterion
@@ -100,6 +101,8 @@ export const ProofPacket = z.object({
   /** CI test results the packet took into account (vouch verify --test-results). */
   testRun: z.object({ passed: z.number(), failed: z.number(), skipped: z.number(), failing: z.array(z.string()) }).optional(),
   manualChecks: z.array(z.object({ criterionId: z.string(), steps: z.string() })).optional(),
+  /** What the merge policy decides for this change (auto, sample or needs-you), and why. */
+  outcome: OutcomeResult.optional(),
 });
 export type ProofPacket = z.infer<typeof ProofPacket>;
 

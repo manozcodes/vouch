@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { contractEdits, loadEcosystemsFrom, type Ecosystems, DEFAULT_ECOSYSTEMS } from "@vouchdev/core";
-import { parseContract, type ContractCheck, type IntentContract } from "@vouchdev/spec";
+import { DEFAULT_POLICY, parseContract, parsePolicy, type ContractCheck, type IntentContract, type MergePolicy } from "@vouchdev/spec";
 import type { LocalRepo } from "./repo.ts";
 
 /**
@@ -46,6 +46,16 @@ export class TrustedConfig {
     const names = this.list(".vouch/packs").filter((f) => /\.ya?ml$/.test(f)).sort();
     if (!names.length) return DEFAULT_ECOSYSTEMS;
     return loadEcosystemsFrom(names.map((name) => ({ name, text: this.file(`.vouch/packs/${name}`) ?? "" })));
+  }
+
+  /**
+   * The merge policy as the target branch has it, or the built-in defaults (shadow mode) when it
+   * has none. A broken policy on the target branch is an error, not a silent fallback: falling
+   * back would quietly drop the team's extra rules.
+   */
+  policy(): { policy: MergePolicy; source: "target-branch" | "defaults" } {
+    const text = this.file(".vouch/policy.yml");
+    return text === undefined ? { policy: DEFAULT_POLICY, source: "defaults" } : { policy: parsePolicy(text), source: "target-branch" };
   }
 
   /**

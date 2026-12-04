@@ -3,11 +3,40 @@ import type { IntentContract, ProofPacket } from "@vouchdev/spec";
 const VERDICT = { pass: "✅ Vouched", attention: "⚠️ Needs attention", fail: "⛔ Not vouched" } as const;
 const STATUS = { proven: "✅ proven", weak: "🟡 weak", unproven: "❌ unproven" } as const;
 
+const OUTCOME = { auto: "🟢 Auto-merge OK", sample: "🟡 Merge, then sample", "needs-you": "🔴 Needs you" } as const;
+
+/**
+ * The first lines of a packet: what the merge policy decides, at a glance. Shadow mode says
+ * "would", because it only reports; the team still merges by hand.
+ */
+export function renderOutcomeHeadline(packet: ProofPacket): string[] {
+  const o = packet.outcome;
+  if (!o) return [];
+  const proven = packet.criteria.filter((c) => c.status === "proven").length;
+  const head = `### ${OUTCOME[o.decision]}${o.mode === "shadow" ? " (shadow: what Vouch would decide; nothing is gated)" : ""}`;
+  const facts = `${packet.risk.tier[0]!.toUpperCase()}${packet.risk.tier.slice(1)} risk · ${proven}/${packet.criteria.length} criteria proven · policy from ${o.source === "defaults" ? "built-in defaults" : "the target branch"}`;
+  const why =
+    o.decision === "auto"
+      ? "**Why:** every criterion is proven by tests that ran and passed, the risk is low, and no rule asks for a person."
+      : `**Why not ${o.decision === "sample" ? "auto" : "auto or sample"}:** ${o.reasons.join("; ")}`;
+  return [
+    head,
+    facts,
+    "",
+    why,
+    ...(o.overrides.length ? ["", `**⚠ Rules turned off by this repo's policy:** ${o.overrides.map((r) => `\`${r.rule}\` (${r.reason})`).join("; ")}`] : []),
+    "",
+    "---",
+    "",
+  ];
+}
+
 /** Markdown Proof Packet, as posted on a PR. Designed to be read in ~60 seconds. */
 export function renderPacketMarkdown(packet: ProofPacket, contract: IntentContract): string {
   const textById = new Map(contract.criteria.map((c) => [c.id, c.text]));
   const esc = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
   const lines = [
+    ...renderOutcomeHeadline(packet),
     `## ${VERDICT[packet.verdict]} — ${contract.title}`,
     "",
     packet.summary,
