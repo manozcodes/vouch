@@ -6,7 +6,7 @@ intent: >-
   Every pull request to this repository gets a Proof Packet comment and a merge decision from
   Vouch itself, decisions are recorded on the vouch-ledger branch, and a daily job records how
   merged PRs turned out. The policy stays in shadow mode, so nothing is gated yet.
-risk: low
+risk: high
 scope:
   allow:
     - .github/workflows/vouch.yml
@@ -14,6 +14,8 @@ scope:
     - packages/cli/src/workflow.test.ts
     - packages/cli/package.json
     - pnpm-lock.yaml
+request: |-
+  Push and try it
 criteria:
   - id: AC1
     text: The workflow runs on pull_request and pull_request_review, and the verify job only has contents read and pull-requests write.
