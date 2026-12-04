@@ -16,3 +16,4 @@ export * from "./profile.ts";
 export * from "./learning.ts";
 export * from "./test-results.ts";
 export * from "./injection.ts";
+export * from "./reverts.ts";

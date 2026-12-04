@@ -97,6 +97,7 @@ vouch refine --check                 # CI: exit 1 if refine would change anythin
 vouch check                          # validates every contract; no model calls
 vouch feedback R2 dismiss "why"      # tell Vouch a finding was wrong (or confirm it was right)
 vouch learn                          # refresh the repo profile and propose team conventions
+vouch ledger                         # how the merge policy's decisions turned out (from the vouch-ledger branch)
 vouch mcp                            # run as an MCP server for coding agents (see below)
 ```
 
@@ -276,6 +277,19 @@ Rules that always need a person: `migrations`, `auth`, `payments`, `secrets`, `c
 **Vouch never merges anything.** It starts in `mode: shadow`, where the comment only says what it *would* decide. In `mode: live`, the Action's check fails on *needs-you* until a member approves the PR's latest commit (bots don't count; a new push needs a new approval). The approval re-check runs on `pull_request_review` with no model call. To let *auto* and *sample* PRs merge on their own, make the Vouch check required instead of requiring approvals, and turn on GitHub auto-merge (or have your agent run `gh pr merge --auto`).
 
 The policy is read from the target branch, so a PR that edits it is judged by the old one, and the edit itself needs a person. See [docs/ROADMAP.md](docs/ROADMAP.md) for what comes next.
+
+### The ledger: does the policy get it right?
+
+The workflow from `vouch init --action` keeps an append-only record on a `vouch-ledger` branch (one JSONL file per month, an orphan branch that shares no history with your code):
+
+- **decision** lines: every PR the Action verifies, with the outcome, verdict, risk, token use, and which agent wrote it (from `Co-Authored-By` trailers, the PR author, or a `claude/`, `codex/`, `cursor/`… branch). The agent is recorded, never trusted: anyone can write a trailer.
+- **outcome** lines, from a daily scheduled job: once a PR has been merged for 7 days, whether it was reverted, hot-fixed (a later "fix" commit naming the PR and touching its files), had changes requested on the decided commit, or just stayed merged.
+
+A decision that said a PR could merge (auto or sample) is **right** if the PR merged and nothing went wrong within 7 days. After 20 such decisions with at least 95% right, the daily job opens a PR that switches `mode: shadow` to `mode: live`. A person merges it; Vouch never does.
+
+`vouch ledger` prints the numbers, by agent too, from your clone (no token, no model calls).
+
+The verify job only has read access and comment rights. Writing the ledger happens in a separate `ledger` job that has `contents: write` but never checks out or runs the PR's code. On PRs from forks GitHub hands out a read-only token, so those decisions are skipped with a warning; the ledger never fails a PR.
 
 ## Community
 

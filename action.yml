@@ -6,9 +6,16 @@ branding:
   color: green
 
 inputs:
+  task:
+    description: verify (default) checks the PR; ledger-append records the verify job's decision on the vouch-ledger branch; ledger-update (scheduled) records how merged PRs turned out and proposes going live when shadow mode has earned it. The ledger tasks need contents write and run no PR code.
+    required: false
+    default: verify
+  decision:
+    description: For ledger-append, the verify job's `decision` output.
+    required: false
   anthropic-api-key:
-    description: Anthropic API key used by the verifier. Store it as a repository secret.
-    required: true
+    description: Anthropic API key used by the verifier (task verify). Store it as a repository secret.
+    required: false
   contract:
     description: Contract id or path in .vouch/intents/. Default - the only contract, or the one named in the branch.
     required: false
@@ -53,6 +60,11 @@ inputs:
     required: false
     default: ${{ github.token }}
 
+outputs:
+  decision:
+    description: The merge decision as one ledger line (JSON), for a ledger-append job. Empty when there was none.
+    value: ${{ steps.run.outputs.decision }}
+
 runs:
   using: composite
   steps:
@@ -67,11 +79,14 @@ runs:
         pnpm install --frozen-lockfile --prod=false --silent
     - name: Fetch the base branch
       shell: bash
-      if: github.base_ref != ''
+      if: inputs.task == 'verify' && github.base_ref != ''
       run: git fetch --no-tags --depth=200 origin "${{ github.base_ref }}"
-    - name: Verify and post the Proof Packet
+    - name: Run Vouch
+      id: run
       shell: bash
       env:
+        INPUT_TASK: ${{ inputs.task }}
+        INPUT_DECISION: ${{ inputs.decision }}
         ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
         VOUCH_BACKEND: api
         INPUT_CONTRACT: ${{ inputs.contract }}

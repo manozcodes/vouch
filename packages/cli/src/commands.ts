@@ -86,6 +86,10 @@ on:
   # In live policy mode an approval clears "needs you". This run makes no model call.
   pull_request_review:
     types: [submitted, dismissed]
+  # Daily: record how merged PRs turned out, and propose going live when shadow mode has earned it.
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
 
 # One run per PR and event: a new push cancels the run for the previous commit (saves API credits).
 concurrency:
@@ -94,19 +98,50 @@ concurrency:
 
 permissions:
   contents: read
-  pull-requests: write # to post the Proof Packet comment
 
 jobs:
   vouch:
+    if: github.event_name == 'pull_request' || github.event_name == 'pull_request_review'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write # to post the Proof Packet comment
+    outputs:
+      decision: \${{ steps.vouch.outputs.decision }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # Vouch compares the PR with the merge-base of its target branch
-      - uses: manozcodes/vouch@main
+      - id: vouch
+        uses: manozcodes/vouch@main
         with:
           anthropic-api-key: \${{ secrets.ANTHROPIC_API_KEY }}
           fail-on: fail # or "attention" to gate harder, "never" to only comment
+
+  # Records the decision on the vouch-ledger branch. Write access lives in this job, which
+  # never checks out or runs the PR's code.
+  ledger:
+    needs: vouch
+    if: always() && needs.vouch.outputs.decision != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: manozcodes/vouch@main
+        with:
+          task: ledger-append
+          decision: \${{ needs.vouch.outputs.decision }}
+
+  ledger-update:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # outcomes on vouch-ledger, and the go-live branch
+      pull-requests: write # to propose going live
+    steps:
+      - uses: manozcodes/vouch@main
+        with:
+          task: ledger-update
 `;
 
 /** `vouch init`: create .vouch/ (and, with --action, a GitHub workflow). Idempotent; never overwrites. */
@@ -296,7 +331,10 @@ export function loadTestResults(cwd: string, paths: string[]): TestRunSummary {
 }
 
 /** `vouch verify`: check the branch's change against its contract. Returns the packet and the exit code. */
-export async function verify(ctx: Ctx, opts: VerifyOptions): Promise<{ packet: ProofPacket; exitCode: number }> {
+export async function verify(
+  ctx: Ctx,
+  opts: VerifyOptions,
+): Promise<{ packet: ProofPacket; exitCode: number; usage: { inputTokens: number; outputTokens: number }; mergeBase: string }> {
   const repo = new LocalRepo(ctx.cwd);
   const base = opts.base ?? repo.defaultBase();
   // The working copy says *which* contract; the target branch says *what it says*. A change
@@ -341,12 +379,15 @@ export async function verify(ctx: Ctx, opts: VerifyOptions): Promise<{ packet: P
     ),
   );
   ctx.log(costLine(usage, packet.verifier.model, resolveBackend(ctx.llm)));
+  const total = { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens };
 
   if ((opts.suggestTests || opts.writeTests) && packet.criteria.some((c) => c.status !== "proven")) {
     const s = await withProgress(ctx, "Drafting tests for the unproven criteria", () =>
       suggestMissingTests({ contract, packet, diff, existingTests: tests, guidance: readGuidance(repo, "tests", trusted) }, ctx.llm),
     );
     ctx.log(costLine(s.usage, packet.verifier.model, resolveBackend(ctx.llm)));
+    total.inputTokens += s.usage.inputTokens;
+    total.outputTokens += s.usage.outputTokens;
     if (s.tests.length) packet.suggestedTests = s.tests;
     if (s.manualChecks.length) packet.manualChecks = s.manualChecks;
     if (opts.writeTests) {
@@ -366,7 +407,7 @@ export async function verify(ctx: Ctx, opts: VerifyOptions): Promise<{ packet: P
   const tripped =
     (opts.failOn === "fail" && packet.verdict === "fail") ||
     (opts.failOn === "attention" && packet.verdict !== "pass");
-  return { packet, exitCode: tripped ? 1 : 0 };
+  return { packet, exitCode: tripped ? 1 : 0, usage: total, mergeBase };
 }
 
 /** The contract to verify: explicit path or id, else the only one, else the one named in the branch. */

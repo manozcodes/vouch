@@ -7,6 +7,10 @@ on:
   # In live policy mode an approval clears "needs you". This run makes no model call.
   pull_request_review:
     types: [submitted, dismissed]
+  # Daily: record how merged PRs turned out, and propose going live when shadow mode has earned it.
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
 
 # One run per PR and event: a new push cancels the run for the previous commit (saves API credits).
 concurrency:
@@ -15,17 +19,48 @@ concurrency:
 
 permissions:
   contents: read
-  pull-requests: write # to post the Proof Packet comment
 
 jobs:
   vouch:
+    if: github.event_name == 'pull_request' || github.event_name == 'pull_request_review'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write # to post the Proof Packet comment
+    outputs:
+      decision: ${{ steps.vouch.outputs.decision }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # Vouch compares the PR with the merge-base of its target branch
-      - uses: manozcodes/vouch@main
+      - id: vouch
+        uses: manozcodes/vouch@main
         with:
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           fail-on: fail # or "attention" to gate harder, "never" to only comment
           suggest-tests: "true" # draft tests for unproven criteria
+
+  # Records the decision on the vouch-ledger branch. Write access lives in this job, which
+  # never checks out or runs the PR's code.
+  ledger:
+    needs: vouch
+    if: always() && needs.vouch.outputs.decision != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: manozcodes/vouch@main
+        with:
+          task: ledger-append
+          decision: ${{ needs.vouch.outputs.decision }}
+
+  ledger-update:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # outcomes on vouch-ledger, and the go-live branch
+      pull-requests: write # to propose going live
+    steps:
+      - uses: manozcodes/vouch@main
+        with:
+          task: ledger-update

@@ -1,7 +1,10 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import type { Backend, Effort } from "@vouchdev/core";
-import type { Outcome, PolicyMode } from "@vouchdev/spec";
+import { DecisionEvent, detectAgent, LEDGER_VERSION, type Outcome, type PolicyMode } from "@vouchdev/spec";
 import { verify, type FailOn } from "./commands.ts";
+import { GitHubApi } from "./github.ts";
+import { appendEvents, renderStats, updateLedger } from "./ledger.ts";
+import { LocalRepo } from "./repo.ts";
 import type { Ctx } from "./context.ts";
 
 /** Hidden marker so re-runs update one comment instead of piling up new ones. */
@@ -24,10 +27,21 @@ export interface ActionEnv {
   headSha?: string;
   /** GITHUB_EVENT_NAME: "pull_request", or "pull_request_review" to re-check approval only. */
   eventName?: string;
+  /** Who opened the PR and from which branch: evidence of which agent wrote it. */
+  prAuthor?: { login?: string; type?: string };
+  headRef?: string;
+  /** The repository's default branch (the ledger-update task proposes going live against it). */
+  defaultBranch?: string;
+  /** GITHUB_OUTPUT: where step outputs go. */
+  outputFile?: string;
   token?: string;
   apiUrl: string;
   stepSummary?: string;
   inputs: {
+    /** verify (default), ledger-append (needs `decision`), or ledger-update (scheduled). */
+    task: "verify" | "ledger-append" | "ledger-update";
+    /** For ledger-append: the decision JSON the verify job output. */
+    decision?: string;
     contract?: string;
     failOn: FailOn;
     suggestTests: boolean;
@@ -51,20 +65,29 @@ export function readActionEnv(env: NodeJS.ProcessEnv = process.env): ActionEnv {
   const input = (name: string) => env[`INPUT_${name.toUpperCase().replace(/ /g, "_")}`]?.trim() || undefined;
   let pr: number | undefined;
   let headSha: string | undefined;
+  let headRef: string | undefined;
+  let prAuthor: { login?: string; type?: string } | undefined;
+  let defaultBranch: string | undefined;
   let baseRef = env.GITHUB_BASE_REF || undefined;
   if (env.GITHUB_EVENT_PATH) {
     try {
       const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")) as {
-        pull_request?: { number: number; base?: { ref?: string }; head?: { sha?: string } };
+        pull_request?: { number: number; base?: { ref?: string }; head?: { sha?: string; ref?: string }; user?: { login?: string; type?: string } };
+        repository?: { default_branch?: string };
       };
       pr = event.pull_request?.number;
       headSha = event.pull_request?.head?.sha;
+      headRef = event.pull_request?.head?.ref;
+      prAuthor = event.pull_request?.user;
+      defaultBranch = event.repository?.default_branch;
       baseRef ??= event.pull_request?.base?.ref;
     } catch {
       // not a PR event
     }
   }
   const failOn = (input("fail-on") ?? "fail") as FailOn;
+  const task = (input("task") ?? "verify") as ActionEnv["inputs"]["task"];
+  if (!["verify", "ledger-append", "ledger-update"].includes(task)) throw new Error("task must be verify, ledger-append or ledger-update");
   if (!["fail", "attention", "never"].includes(failOn)) throw new Error("fail-on must be fail, attention or never");
   return {
     workspace: env.GITHUB_WORKSPACE ?? process.cwd(),
@@ -73,10 +96,16 @@ export function readActionEnv(env: NodeJS.ProcessEnv = process.env): ActionEnv {
     ...(baseRef ? { baseRef } : {}),
     ...(headSha ? { headSha } : {}),
     ...(env.GITHUB_EVENT_NAME ? { eventName: env.GITHUB_EVENT_NAME } : {}),
+    ...(headRef ? { headRef } : {}),
+    ...(prAuthor ? { prAuthor: { ...(prAuthor.login ? { login: prAuthor.login } : {}), ...(prAuthor.type ? { type: prAuthor.type } : {}) } } : {}),
+    ...(defaultBranch ? { defaultBranch } : {}),
+    ...(env.GITHUB_OUTPUT ? { outputFile: env.GITHUB_OUTPUT } : {}),
     ...(input("github-token") ? { token: input("github-token") } : {}),
     apiUrl: env.GITHUB_API_URL ?? "https://api.github.com",
     ...(env.GITHUB_STEP_SUMMARY ? { stepSummary: env.GITHUB_STEP_SUMMARY } : {}),
     inputs: {
+      task,
+      ...(input("decision") ? { decision: input("decision") } : {}),
       ...(input("contract") ? { contract: input("contract") } : {}),
       failOn,
       suggestTests: input("suggest-tests") === "true",
@@ -198,13 +227,15 @@ export async function runAction(env: ActionEnv, makeCtx: (llm: Ctx["llm"]) => Ct
   const log = ctx.log;
   ctx.out = (t) => out.push(t);
 
+  if (env.inputs.task === "ledger-append") return ledgerAppend(env, fetchImpl, log);
+  if (env.inputs.task === "ledger-update") return ledgerUpdate(env, fetchImpl, log);
   if (env.eventName === "pull_request_review") return recheckApproval(env, fetchImpl, log);
 
   let markdown: string;
   let code: number;
   let record: OutcomeRecord | undefined;
   try {
-    const { packet, exitCode } = await verify(ctx, {
+    const { packet, exitCode, usage, mergeBase } = await verify(ctx, {
       ...(env.inputs.contract ? { contract: env.inputs.contract } : {}),
       ...(env.baseRef ? { base: `origin/${env.baseRef}` } : {}),
       testContextKb: 24,
@@ -219,6 +250,30 @@ export async function runAction(env: ActionEnv, makeCtx: (llm: Ctx["llm"]) => Ct
     code = exitCode;
     const o = packet.outcome;
     if (o && env.headSha) record = { decision: o.decision, mode: o.mode, headSha: env.headSha };
+    if (o && env.headSha && env.pr && env.outputFile) {
+      // The ledger is written by a separate job that has write access and never runs PR code.
+      const event: DecisionEvent = {
+        ledger: LEDGER_VERSION,
+        type: "decision",
+        at: packet.generatedAt,
+        pr: env.pr,
+        headSha: env.headSha,
+        contract: packet.contractId,
+        decision: o.decision,
+        mode: o.mode,
+        verdict: packet.verdict,
+        risk: packet.risk.tier,
+        agent: detectAgent({
+          commitMessages: commitMessages(env.workspace, mergeBase, env.headSha),
+          ...(env.prAuthor ? { author: env.prAuthor } : {}),
+          ...(env.headRef ? { headRef: env.headRef } : {}),
+        }),
+        usage: { ...usage, model: packet.verifier.model },
+      };
+      const checked = DecisionEvent.safeParse(event);
+      if (checked.success) appendFileSync(env.outputFile, `decision=${JSON.stringify(checked.data)}\n`);
+      else log(`::warning title=Vouch ledger::not recording this decision: ${checked.error.issues[0]?.message ?? "invalid"}`);
+    }
     if (o?.mode === "live") {
       // Live: the merge policy decides the check (fail-on doesn't apply). A person's approval of
       // this commit clears "needs you"; without one the check stays red.
@@ -307,4 +362,61 @@ async function recheckApproval(env: ActionEnv, fetchImpl: typeof fetch, log: (t:
   }
   log("::error title=Vouch::Still needs a person to approve this commit.");
   return 1;
+}
+
+/** Messages of the PR's own commits (merge-base..head), for agent detection. Empty if git can't say. */
+function commitMessages(workspace: string, mergeBase: string, headSha: string): string[] {
+  try {
+    return new LocalRepo(workspace)
+      .run("log", "--format=%B%x1e", "-n", "200", `${mergeBase}..${headSha}`)
+      .split("\x1e")
+      .map((m) => m.trim())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function api(env: ActionEnv, fetchImpl: typeof fetch): GitHubApi {
+  if (!env.token) throw new Error("The ledger needs a github-token with contents: write");
+  return new GitHubApi(env.apiUrl, env.repository, env.token, fetchImpl);
+}
+
+/** ledger-append: write the decision the verify job made. Runs no PR code, so it can hold write access. */
+async function ledgerAppend(env: ActionEnv, fetchImpl: typeof fetch, log: (t: string) => void): Promise<number> {
+  if (!env.inputs.decision) {
+    log("Vouch: no decision to record (the verify job made none for this run).");
+    return 0;
+  }
+  try {
+    const event = DecisionEvent.parse(JSON.parse(env.inputs.decision));
+    await appendEvents(api(env, fetchImpl), [event]);
+    log(`Recorded the ${event.decision} decision for #${event.pr} @ ${event.headSha.slice(0, 8)} in the ledger.`);
+    return 0;
+  } catch (e) {
+    // The ledger is a record, not the gate: never fail the PR over it.
+    log(`::warning title=Vouch ledger::${(e as Error).message.split("\n")[0]}`);
+    return 0;
+  }
+}
+
+/** ledger-update (scheduled): record outcomes for settled PRs, and propose going live when earned. */
+async function ledgerUpdate(env: ActionEnv, fetchImpl: typeof fetch, log: (t: string) => void): Promise<number> {
+  try {
+    const report = await updateLedger(api(env, fetchImpl), { defaultBranch: env.defaultBranch ?? env.baseRef ?? "main" });
+    const lines = [
+      "### Vouch ledger",
+      "",
+      `Recorded ${report.settled.length} outcome(s)${report.settled.length ? `: ${report.settled.map((o) => `#${o.pr} ${o.result}`).join(", ")}` : ""}.`,
+      "",
+      renderStats(report.stats),
+      ...(report.goLivePr ? ["", `Shadow mode has earned it: opened ${report.goLivePr} to switch the policy to live.`] : []),
+    ];
+    for (const l of lines) log(l);
+    if (env.stepSummary) appendFileSync(env.stepSummary, `${lines.join("\n")}\n`);
+    return 0;
+  } catch (e) {
+    log(`::error title=Vouch ledger::${(e as Error).message.split("\n")[0]}`);
+    return 2;
+  }
 }

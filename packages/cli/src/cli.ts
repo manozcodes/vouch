@@ -3,6 +3,9 @@ import type { Backend, Effort } from "@vouchdev/core";
 import { check, init, newIntent, refine, verify, type FailOn } from "./commands.ts";
 import { doctor } from "./doctor.ts";
 import { feedback, learn } from "./learn.ts";
+import { localLedger, renderStats } from "./ledger.ts";
+import { LocalRepo } from "./repo.ts";
+import { ledgerStats } from "@vouchdev/spec";
 import { serveMcp } from "./mcp.ts";
 import { defaultCtx, type Ctx } from "./context.ts";
 
@@ -23,6 +26,7 @@ Usage:
   vouch feedback <id> confirm|dismiss ["why"] [--contract id]
                                      judge one finding (AC1, R1, S1, T1) from the last packet
   vouch learn [--yes] [--no-propose] refresh the repo profile and propose team conventions from feedback
+  vouch ledger [--json]              how the merge policy's decisions turned out, from the vouch-ledger branch
   vouch mcp                          run as an MCP server so coding agents can read contracts and verify their work
 
 Model options (new, verify): --model ID (default claude-opus-5-5 or VOUCH_MODEL), --effort low|medium|high
@@ -141,6 +145,17 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
         return await learn(ctx, { yes: values.yes, noPropose: values["no-propose"] });
       case "check":
         return check(ctx, rest) ? 1 : 0;
+      case "ledger": {
+        const ledger = localLedger(new LocalRepo(ctx.cwd));
+        if (!ledger) {
+          ctx.log("No vouch-ledger branch on origin yet. The GitHub Action starts it with the first PR it verifies (see the README's merge policy section).");
+          return 0;
+        }
+        const stats = ledgerStats(ledger.events);
+        ctx.out(values.json ? JSON.stringify(stats, null, 2) : renderStats(stats));
+        if (ledger.skipped) ctx.log(`(${ledger.skipped} line(s) skipped: written by a newer Vouch, or edited by hand)`);
+        return 0;
+      }
       default:
         ctx.log(`Unknown command "${cmd}"\n\n${USAGE}`);
         return 2;

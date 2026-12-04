@@ -55,7 +55,7 @@ describe("readActionEnv", () => {
       INPUT_CONTRACT: "",
     });
     expect(env).toMatchObject({ workspace: "/w", repository: "acme/shop", pr: 42, baseRef: "main", token: "tok" });
-    expect(env.inputs).toEqual({ failOn: "attention", suggestTests: true, requireContract: false, newContractNeedsReview: true, comment: true, commentAuthor: "github-actions[bot]" });
+    expect(env.inputs).toEqual({ task: "verify", failOn: "attention", suggestTests: true, requireContract: false, newContractNeedsReview: true, comment: true, commentAuthor: "github-actions[bot]" });
     expect(readActionEnv({ "INPUT_NEW-CONTRACT": "allow" }).inputs.newContractNeedsReview).toBe(false);
     expect(() => readActionEnv({ "INPUT_FAIL-ON": "sometimes" })).toThrow(/fail-on must be/);
   });
@@ -99,7 +99,7 @@ describe("runAction", () => {
     token: "t",
     apiUrl: "https://api",
     stepSummary: summary,
-    inputs: { failOn: "fail", suggestTests: false, requireContract: false, newContractNeedsReview: false, comment: true, commentAuthor: "github-actions[bot]", ...over },
+    inputs: { task: "verify", failOn: "fail", suggestTests: false, requireContract: false, newContractNeedsReview: false, comment: true, commentAuthor: "github-actions[bot]", ...over },
   });
   const ctxFor =
     (client: Anthropic) =>
@@ -210,6 +210,36 @@ describe("runAction", () => {
       // The record comes first; the look-alike in the model-written summary is defused.
       expect(posted.split("\n")[1]).toBe(`<!-- vouch-outcome {"decision":"sample","mode":"shadow","headSha":"${HEAD}"} -->`);
       expect(posted.match(/<!-- vouch-outcome/g)).toHaveLength(1);
+    });
+
+    it("outputs the decision for the ledger job, with the agent that wrote the PR", async () => {
+      onBase("low", "shadow");
+      git(root, "add", "src/a.ts");
+      git(root, "commit", "-q", "-m", "Bump a\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>");
+      const head = git(root, "rev-parse", "HEAD").trim();
+      const output = join(root, "..", `${root.split("/").pop()}-output`);
+      expect(await runAction(liveEnv({ headSha: head, outputFile: output }), ctxFor(fakeModel(proven("low"))), github().impl)).toBe(0);
+      const line = readFileSync(output, "utf8").trim();
+      expect(line.startsWith("decision=")).toBe(true);
+      expect(JSON.parse(line.slice("decision=".length))).toMatchObject({
+        ledger: 1,
+        type: "decision",
+        pr: 42,
+        headSha: head,
+        contract: "1-a",
+        decision: "sample",
+        mode: "shadow",
+        verdict: "pass",
+        risk: "low",
+        agent: { agent: "claude-code", model: "Claude Opus 5.5", via: "trailer" },
+        usage: { inputTokens: 10, outputTokens: 5, model: "claude-opus-5-5" },
+      });
+    });
+
+    it("never fails a PR over the ledger", async () => {
+      const append = (decision?: string) => ({ ...env(), inputs: { ...env().inputs, task: "ledger-append" as const, ...(decision ? { decision } : {}) } });
+      expect(await runAction(append(), ctxFor(fakeModel()), github().impl)).toBe(0);
+      expect(await runAction(append('{"ledger":1,"type":"decision"}'), ctxFor(fakeModel()), github().impl)).toBe(0);
     });
 
     it("in live mode the policy decides the check, and a member's approval of this commit clears it", async () => {
