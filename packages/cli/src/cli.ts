@@ -4,6 +4,7 @@ import { check, init, newIntent, refine, verify, type FailOn } from "./commands.
 import { doctor } from "./doctor.ts";
 import { feedback, learn } from "./learn.ts";
 import { localLedger, renderStats } from "./ledger.ts";
+import { rank } from "./rank.ts";
 import { LocalRepo } from "./repo.ts";
 import { ledgerStats } from "@vouchdev/spec";
 import { serveMcp } from "./mcp.ts";
@@ -26,6 +27,8 @@ Usage:
   vouch feedback <id> confirm|dismiss ["why"] [--contract id]
                                      judge one finding (AC1, R1, S1, T1) from the last packet
   vouch learn [--yes] [--no-propose] refresh the repo profile and propose team conventions from feedback
+  vouch rank <contract> <branch> <branch> [...] [--base main] [--json]
+                                     best of N: verify several attempts at one contract and rank them
   vouch ledger [--json]              how the merge policy's decisions turned out, from the vouch-ledger branch
   vouch mcp                          run as an MCP server so coding agents can read contracts and verify their work
 
@@ -147,6 +150,18 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
         return await learn(ctx, { yes: values.yes, noPropose: values["no-propose"] });
       case "check":
         return check(ctx, rest) ? 1 : 0;
+      case "rank": {
+        const [contract, ...branches] = rest;
+        if (!contract) throw new Error("Usage: vouch rank <contract> <branch> <branch> [...]");
+        const ranked = await rank(ctx, {
+          contract,
+          branches,
+          ...(values.base ? { base: values.base } : {}),
+          json: values.json,
+          ...(values["max-diff-kb"] ? { maxDiffKb: Number(values["max-diff-kb"]) } : {}),
+        });
+        return ranked[0]?.packet ? 0 : 1;
+      }
       case "ledger": {
         const ledger = localLedger(new LocalRepo(ctx.cwd));
         if (!ledger) {
