@@ -158,6 +158,8 @@ export interface OutcomeInput {
   contractReview?: "always" | "sample";
   /** CI test results, when given. Auto needs them: proof that the cited tests actually ran and passed. */
   testRun?: { failed: number };
+  /** Specialist reviews carried over from an earlier run (--recheck). Auto needs a full run. */
+  reusedReviews?: string[];
   policy: MergePolicy;
   source: OutcomeResult["source"];
 }
@@ -202,6 +204,7 @@ export function decideOutcome(input: OutcomeInput): OutcomeResult {
   if (input.riskTier === "medium") sample.push("medium risk");
   if (!input.testRun) sample.push("no CI test results, so nothing shows the cited tests ran and passed (pass test-results to allow auto)");
   if (input.contractReview === "sample") sample.push("the contract asks for at least a sampled review");
+  if (input.reusedReviews?.length) sample.push(`${input.reusedReviews.join(", ")} review(s) reused from an earlier run (--recheck); auto needs a full run`);
   if (sample.length) return { decision: "sample", reasons: sample, ...base };
 
   return { decision: "auto", reasons: [], ...base };

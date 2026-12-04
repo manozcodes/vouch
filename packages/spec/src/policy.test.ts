@@ -40,6 +40,13 @@ describe("decideOutcome", () => {
     expect(decideOutcome(clean)).toMatchObject({ decision: "auto", reasons: [], mode: "shadow", source: "defaults" });
   });
 
+  it("never allows auto when specialist reviews were reused from an earlier run", () => {
+    expect(decideOutcome({ ...clean, reusedReviews: ["side-effects"] })).toMatchObject({
+      decision: "sample",
+      reasons: ["side-effects review(s) reused from an earlier run (--recheck); auto needs a full run"],
+    });
+  });
+
   it("samples medium risk, missing CI results, or a contract that asks for it", () => {
     expect(decideOutcome({ ...clean, riskTier: "medium" })).toMatchObject({ decision: "sample", reasons: ["medium risk"] });
     const { testRun: _t, ...noResults } = clean;

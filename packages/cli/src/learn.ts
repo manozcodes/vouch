@@ -75,6 +75,17 @@ export function cacheDraft(repo: LocalRepo, id: string, text: string): void {
   writeFileSync(cachePath(repo, "drafts", `${id}.md`), text);
 }
 
+/** The last packet `vouch verify` wrote for a contract, if any. */
+export function cachedPacket(repo: LocalRepo, contractId: string): ProofPacket | undefined {
+  const text = readIf(vouchPath(repo, CACHE, "packets", `${contractId}.json`));
+  if (!text) return undefined;
+  try {
+    return JSON.parse(text) as ProofPacket;
+  } catch {
+    return undefined;
+  }
+}
+
 export function cachePacket(repo: LocalRepo, packet: ProofPacket): void {
   writeFileSync(cachePath(repo, "packets", `${packet.contractId}.json`), `${JSON.stringify(packet, null, 2)}\n`);
 }

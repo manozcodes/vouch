@@ -50,6 +50,18 @@ export interface SpecialistReview {
   model: string;
   findings: SpecialistFinding[];
   votes?: { seat: number; model: string; tier: z.infer<typeof RiskTier> }[];
+  tier?: z.infer<typeof RiskTier>;
+  reused?: boolean;
+}
+
+/**
+ * Which earlier reviews can stand in for a re-run: those that found nothing blocking. Test
+ * strength never does: it judges this run's "proven" claims, which change every run.
+ */
+export function reusableReviews(previous: SpecialistReview[] | undefined, roles: ReviewerRole[]): SpecialistReview[] {
+  return (previous ?? []).filter(
+    (r) => roles.includes(r.role) && r.role !== "test-strength" && !r.findings.some((f) => f.severity === "blocking"),
+  );
 }
 
 /** Seats for the side-effects council (see the policy's verification.council). */
@@ -92,7 +104,7 @@ export async function runParallelSpecialists(roles: ReviewerRole[], context: str
       };
       const findings = data.reasons.map((text, i) => ({ id: `${PREFIX["side-effects"]}${i + 1}`, severity: "note" as const, text }));
       const votes = seats.map((s, i) => ({ seat: i + 1, model: s.model, tier: s.data.tier }));
-      const review: SpecialistReview = { role, model: seats[0]!.model, findings, ...(seats.length > 1 ? { votes } : {}) };
+      const review: SpecialistReview = { role, model: seats[0]!.model, findings, tier, ...(seats.length > 1 ? { votes } : {}) };
       return { review, usage, sideEffects: data };
     });
   return Promise.all(calls);

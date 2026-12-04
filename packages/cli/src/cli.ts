@@ -19,7 +19,7 @@ Usage:
   vouch verify [contract]            verify this branch's change against its contract
             [--base main] [--json] [--out packet.json] [--fail-on fail|attention|never]
             [--test-context-kb 24] [--suggest-tests] [--write-tests] [--test-results junit.xml|dir]
-            [--max-diff-kb 300]
+            [--max-diff-kb 300] [--recheck]
   vouch refine [contract]            tidy a contract in place, after showing the diff (no model calls)
             [--yes] [--check]
   vouch check [files...]             validate contract files (no model calls)
@@ -66,6 +66,7 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
         "test-results": { type: "string", multiple: true },
         "max-diff-kb": { type: "string" },
         "write-tests": { type: "boolean", default: false },
+        recheck: { type: "boolean", default: false },
         model: { type: "string" },
         effort: { type: "string" },
         backend: { type: "string" },
@@ -130,6 +131,7 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
           ...(values["test-results"]?.length ? { testResults: values["test-results"] } : {}),
           ...(values["max-diff-kb"] ? { maxDiffKb: Number(values["max-diff-kb"]) } : {}),
           writeTests: values["write-tests"],
+          recheck: values.recheck,
           failOn,
         });
         return exitCode;

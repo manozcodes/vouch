@@ -186,11 +186,15 @@ export function createVouchServer(opts: VouchServerOptions): McpServer {
         base: z.string().optional().describe("Branch to compare with (default: origin's default branch, else main)"),
         suggestTests: z.boolean().optional().describe("Also draft tests for unproven criteria (one more model call)"),
         testResults: z.array(z.string()).optional().describe("JUnit XML files or folders from running the tests (repo-relative); failures and skipped tests then count against the change"),
+        recheck: z
+          .boolean()
+          .optional()
+          .describe("After fixing findings: re-run the verifier and only the specialist reviewers that found something blocking last time (cheaper). The final check still runs in full."),
         repo: RepoArg,
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async ({ contract, base, suggestTests, testResults, repo }) => {
+    async ({ contract, base, suggestTests, testResults, recheck, repo }) => {
       const { ctx, captured } = captureCtx(where(repo), opts.llm);
       try {
         const { packet } = await verify(ctx, {
@@ -201,6 +205,7 @@ export function createVouchServer(opts: VouchServerOptions): McpServer {
           failOn: "never",
           suggestTests: suggestTests ?? false,
           ...(testResults?.length ? { testResults } : {}),
+          recheck: recheck ?? false,
         });
         const markdown = captured.out.join("\n");
         const notes = captured.log.filter((l) => l.trim()).join("\n");
