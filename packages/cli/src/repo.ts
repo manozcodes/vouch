@@ -90,6 +90,17 @@ export class LocalRepo extends GitReader {
   }
 
   /**
+   * The change on another branch or commit since it left `base`: the merge-base and the diff
+   * from there to `ref`, leaving out .vouch/ like changeSince. For comparing attempts (vouch rank).
+   */
+  changeBetween(base: string, ref: string): { mergeBase: string; diff: string } {
+    const sha = this.resolve(ref);
+    const mergeBase = this.run("merge-base", base, sha).trim();
+    const diff = this.run("diff", "--no-color", "--no-ext-diff", mergeBase, sha, "--", ".", `:(exclude)${VOUCH_DIR}`);
+    return { mergeBase, diff };
+  }
+
+  /**
    * Files under .vouch/ that this change touches (committed, uncommitted or untracked). `changeSince`
    * leaves .vouch/ out of the diff the verifier reads, but the merge policy still needs to know
    * when a change edits the configuration that judges it. Learning signals and the cache aren't config.

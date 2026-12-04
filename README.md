@@ -93,6 +93,7 @@ vouch verify 142-refund-flow --fail-on attention --out packet.json
 vouch verify --suggest-tests         # also drafts the tests for unproven criteria (one extra call)
 vouch verify --write-tests           # ...and saves them as new files to review and run
 vouch verify --recheck               # after fixing findings: re-run only the reviewers that blocked last time
+vouch rank 142-refund-flow try-a try-b try-c   # best of N: verify several attempts at one contract, rank them
 vouch refine 142-refund-flow         # tidies a contract in place after showing the diff; no model calls
 vouch refine --check                 # CI: exit 1 if refine would change anything (never writes)
 vouch check                          # validates every contract; no model calls
@@ -250,6 +251,10 @@ The model defaults to `claude-opus-5-5` at `high` effort. Override it with `--mo
 - **When a revert says why, the PR's own packet usually named that cause before merge.** 9 of the 24 reverts gave a concrete technical reason. The PR's own packet named it in 4 and partly in 3 (61%), while another PR's packet from the same repo named none (0%), so AUC 0.89 (0.72–1.00). Both misses were build breaks the diff alone can't show. One was a merge duplicate, which Vouch now detects deterministically.
 
 `pnpm backtest causes` runs the second test: a blind judge per packet, plus a control packet from the same repo.
+
+## Best of N: `vouch rank`
+
+When several agents (or one agent several times) attempt the same contract on separate branches or worktrees, `vouch rank <contract> <branch> <branch> …` verifies each attempt the same way, against the same contract from the target branch, and ranks them: verdict first, then the merge decision, criteria proven, criteria weakly proven, risk, files outside scope, and finally the smaller diff. Picking the best of N attempts works far better with an automatic check than by eye; this makes Vouch that check. Branches with no changes, or that don't exist, are listed as skipped. Then run `vouch verify` on the winner before merging.
 
 ## Contract format
 
