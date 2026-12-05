@@ -26,6 +26,12 @@ verification:
     seats: 3
     models: []     # cycled across seats; empty = the default model for each
 
+# Cost guard for one run. Over maxTokens (estimated before any model call), only a cheap triage
+# check runs with triageModel, and the change needs a person: it isn't fully verified.
+budget:
+  maxTokens: 300000
+  triageModel: claude-haiku-5-5
+
 needsPerson:
   paths: []        # extra globs, e.g. ["src/pricing/**"]
   blastRadius: 10  # changed code used by more than this many other files needs a person

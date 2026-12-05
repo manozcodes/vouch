@@ -5,6 +5,7 @@ import {
   computeVerdict,
   CriterionStatus,
   decideOutcome,
+  estimateRunTokens,
   type ReviewerRole,
   type SpecialistReview,
   type MergePolicy,
@@ -107,6 +108,11 @@ export interface VerifyInput {
    * reusableReviews). For an agent's fix loop; a packet with reused reviews can't earn auto.
    */
   reuse?: SpecialistReview[];
+  /**
+   * Cost guard (see the policy's budget). Over `maxTokens`, only the verifier runs, on
+   * `triageModel`, and the result needs a person.
+   */
+  budget?: { maxTokens: number; triageModel: string };
   /** Independent seats for the side-effects risk call (see the policy's verification.council). */
   council?: { seats: number; models: string[] };
   /** Why these reviewers (see reviewersFor). Recorded in the packet. */
@@ -157,11 +163,20 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
   ].join("\n\n");
 
   // The verifier and the parallel specialists read the same change at the same time.
-  const roles = [...new Set(input.reviewers ?? [])];
+  const planned = [...new Set(input.reviewers ?? [])];
+  // The cost guard, before any model call: one call for the verifier, one per specialist, one
+  // per extra council seat. Reused reviews cost nothing.
+  const seats = Math.max(1, input.council?.seats ?? 1);
+  const reusing = new Set((input.reuse ?? []).map((r) => r.role));
+  const calls = 1 + planned.filter((r) => !reusing.has(r)).reduce((n, r) => n + (r === "side-effects" ? seats : 1), 0);
+  const estimatedTokens = estimateRunTokens({ promptChars: user.length, calls });
+  const overBudget = input.budget !== undefined && estimatedTokens > input.budget.maxTokens;
+  const roles = overBudget ? [] : planned;
+  const mainOpts = overBudget ? { ...opts, model: input.budget!.triageModel } : opts;
   const reused = (input.reuse ?? []).filter((r) => roles.includes(r.role) && r.role !== "test-strength");
   const reusedRoles = new Set(reused.map((r) => r.role));
   const [main, specialists] = await Promise.all([
-    structuredCall(VerifierOutput, { system: SYSTEM, user }, opts),
+    structuredCall(VerifierOutput, { system: SYSTEM, user }, mainOpts),
     runParallelSpecialists(roles.filter((r) => !reusedRoles.has(r)), user, opts, input.council),
   ]);
   const { data, model } = main;
@@ -267,6 +282,7 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
         ...(input.contract.review ? { contractReview: input.contract.review } : {}),
         ...(input.testRun ? { testRun: { failed: input.testRun.failed } } : {}),
         ...(reused.length ? { reusedReviews: reused.map((r) => r.role) } : {}),
+        ...(overBudget ? { overBudget: { estimatedTokens, maxTokens: input.budget!.maxTokens } } : {}),
         policy: input.policy.policy,
         source: input.policy.source,
       })
@@ -293,6 +309,9 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
     ...(reviews.length ? { reviews } : {}),
     ...(lanes ? { lanes } : {}),
     ...(input.checks ? { checks: { ...input.checks, roles } } : {}),
+    ...(input.budget
+      ? { budget: { estimatedTokens, maxTokens: input.budget.maxTokens, overBudget, ...(overBudget ? { triageModel: input.budget.triageModel } : {}) } }
+      : {}),
   };
   return { packet, usage };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_POLICY, decideOutcome, parsePolicy, PolicyParseError, reviewersFor, type OutcomeInput } from "./policy.ts";
+import { DEFAULT_POLICY, decideOutcome, estimateRunTokens, parsePolicy, PolicyParseError, reviewersFor, type OutcomeInput } from "./policy.ts";
 
 const clean: OutcomeInput = {
   verdict: "pass",
@@ -20,6 +20,7 @@ describe("merge policy file", () => {
       policy: 1,
       mode: "shadow",
       verification: { low: [], medium: [], high: ["security", "side-effects", "test-strength"], largeDiffKb: 100, council: { seats: 3, models: [] } },
+      budget: { maxTokens: 300_000, triageModel: "claude-haiku-5-5" },
       needsPerson: { paths: [], blastRadius: 10 },
       override: [],
     });
@@ -113,5 +114,20 @@ describe("how much checking a change gets", () => {
       models: ["claude-opus-5-5", "claude-sonnet-5-5"],
     });
     expect(() => parsePolicy("policy: 1\nverification:\n  council:\n    seats: 9\n")).toThrow(PolicyParseError);
+  });
+});
+
+describe("the cost budget", () => {
+  it("estimates a run from the prompt size and the number of calls, before any call", () => {
+    expect(estimateRunTokens({ promptChars: 35_000, calls: 1 })).toBe(10_000 + 1_500 + 2_500);
+    expect(estimateRunTokens({ promptChars: 35_000, calls: 6 })).toBe(6 * 14_000);
+  });
+
+  it("is set per repo, and over it a change needs a person", () => {
+    expect(parsePolicy("policy: 1\nbudget:\n  maxTokens: 50000\n").budget).toEqual({ maxTokens: 50_000, triageModel: "claude-haiku-5-5" });
+    expect(() => parsePolicy("policy: 1\nbudget:\n  maxTokens: 0\n")).toThrow(PolicyParseError);
+    const o = decideOutcome({ ...clean, overBudget: { estimatedTokens: 412_000, maxTokens: 300_000 } });
+    expect(o.decision).toBe("needs-you");
+    expect(o.reasons).toEqual(["over the cost budget (about 412k tokens estimated, limit 300k): only a cheap triage check ran, so this isn't fully verified"]);
   });
 });

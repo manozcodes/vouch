@@ -63,6 +63,12 @@ export function renderPacketMarkdown(packet: ProofPacket, contract: IntentContra
   const esc = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
   const { risk, scope, criteria } = packet;
   const lines: string[] = [...renderOutcomeHeadline(packet, contract.title), packet.summary, ""];
+  if (packet.budget?.overBudget) {
+    lines.push(
+      `**⚠ Not fully verified: over the cost budget.** The full checks were estimated at about ${Math.round(packet.budget.estimatedTokens / 1000)}k tokens, over this repo's ${Math.round(packet.budget.maxTokens / 1000)}k limit, so only a triage check ran (${packet.budget.triageModel ?? "a smaller model"}). Raise \`budget.maxTokens\` in \`.vouch/policy.yml\` or split the change to check it in full.`,
+      "",
+    );
+  }
   const im = packet.intentMatch;
   if (im && im.status !== "no-request") {
     const label = { matches: "✅ matches", partial: "🟡 partly matches", diverges: "⚠️ diverges from" }[im.status];
