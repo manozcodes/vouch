@@ -19,7 +19,7 @@ import {
 import type { ExistingTest } from "./context.ts";
 import { randomBytes } from "node:crypto";
 import { FENCE_RULE, fence, injectionSignals } from "./injection.ts";
-import { renderImpactForPrompt, type Impact, type ManifestFile } from "./impact.ts";
+import { manifestEditFacts, renderImpactForPrompt, type Impact, type ManifestFile } from "./impact.ts";
 import { renderTestRunForPrompt, skippedOrFocusedTests, statusOfEvidence, type TestRunSummary } from "./test-results.ts";
 import { changedFilesFromDiff, isTestFile } from "./diff.ts";
 import { LlmError, structuredCall, type LlmOptions } from "./llm.ts";
@@ -64,7 +64,7 @@ Evidence standard:
 Also assess risk independently of the contract's declared tier. Changes are most often rolled back for side effects nobody wrote a criterion for, so judge what ELSE this could break, not only whether it does what was asked:
 - tier: high if the change touches money, auth, security, data migration/deletion, concurrency, or public API contracts; or if it CHANGES (rather than adds) behaviour that other code or users rely on: packaging and module format, defaults, removed or renamed exports, resolution/loading, widely referenced code. Low for docs, tests, copy, isolated UI, or purely additive code nothing else uses yet; else medium.
 - Use the computed Impact section when present: it lists which other files reference the changed code and concrete side-effect signals. Treat it as fact; do not invent dependents it doesn't show.
-- When a package manifest changed, read it whole (the "Changed package manifests" section) to tell which section a changed line is in. Never say a dependency is a runtime dependency without checking that section.
+- When a package manifest changed, the Impact section says which section each added line is in (for example "adds "yaml": "^2.9.1" in devDependencies"). That is computed from the whole file: treat it as fact. Never call a dependency a runtime dependency when the Impact section puts it in a dev or test section.
 - blastRadius: the modules, features, callers or users that could break if this change is wrong, most likely first.
 - reasons: the specific side effects you are worried about, in one line each.
 
@@ -116,6 +116,12 @@ export interface VerifyInput {
 export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
   const changedFiles = changedFilesFromDiff(input.diff);
   const testFiles = changedFiles.filter(isTestFile);
+  // Which section each manifest edit is in: computed, so it reaches the model as a fact.
+  const sectionFacts = input.manifests?.length ? manifestEditFacts(input.diff, input.manifests) : [];
+  const impact: Impact | undefined =
+    input.impact || sectionFacts.length
+      ? { symbols: input.impact?.symbols ?? [], signals: [...(input.impact?.signals ?? []), ...sectionFacts], ...(input.impact?.facts ? { facts: input.impact.facts } : {}) }
+      : undefined;
   // The diff and the tests are the change author's words: fence them with a per-run id.
   const id = randomBytes(6).toString("hex");
   const user = [
@@ -125,7 +131,7 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
       : []),
     `## Changed files (${changedFiles.length}; ${testFiles.length} look like tests)\n${changedFiles.map((f) => `- ${f}${isTestFile(f) ? "  [test]" : ""}`).join("\n")}`,
     `## Diff\n\n${fence("diff", `\`\`\`diff\n${input.diff}\n\`\`\``, id).text}`,
-    ...(input.impact ? [renderImpactForPrompt(input.impact)] : []),
+    ...(impact ? [renderImpactForPrompt(impact)] : []),
     ...(input.manifests?.length
       ? [
           `## Changed package manifests, whole, after the change\n\nThe diff shows only a few lines around each edit. Use these files to tell which section a changed line is in (for example dependencies or devDependencies, a build script or a test script) before saying anything about it.\n\n` +
@@ -234,10 +240,10 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
     reasons: [...new Set([...data.risk.reasons, ...(side?.reasons ?? [])])],
     blastRadius: [...new Set([...data.risk.blastRadius, ...(side?.blastRadius ?? [])])],
     tier,
-    ...(input.impact
+    ...(impact
       ? {
-          dependents: input.impact.symbols.filter((s) => s.dependents > 0).map((s) => ({ name: s.name, file: s.file, count: s.dependents })),
-          signals: input.impact.signals,
+          dependents: impact.symbols.filter((s) => s.dependents > 0).map((s) => ({ name: s.name, file: s.file, count: s.dependents })),
+          signals: impact.signals,
         }
       : {}),
   };

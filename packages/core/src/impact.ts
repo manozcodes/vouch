@@ -274,3 +274,42 @@ export function changedManifests(
   }
   return out;
 }
+
+const JSON_SECTION = /^(\s*)"([^"]+)"\s*:\s*[{[]\s*$/;
+const TOML_SECTION = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$/;
+const indent = (l: string) => /^\s*/.exec(l)![0].length;
+
+/**
+ * Which section each line a change adds to a package manifest sits in, worked out from the whole
+ * file rather than left to the model: "packages/cli/package.json: adds "yaml": "^2.9.1" in
+ * devDependencies". A diff hunk rarely shows its section's name, and a model given the whole
+ * file still guessed wrong on Vouch's own PR. JSON sections are the nearest enclosing key that
+ * opens an object or array; TOML sections are the nearest [header] above.
+ */
+export function manifestEditFacts(diff: string, manifests: ManifestFile[], max = 12): string[] {
+  const out: string[] = [];
+  for (const m of manifests) {
+    const fd = parseDiff(diff).find((f) => f.file === m.path);
+    if (!fd) continue;
+    const lines = m.content.split("\n");
+    const used = new Set<number>();
+    for (const added of fd.added) {
+      const text = added.trim();
+      if (!text || /^[{}[\],]+$/.test(text)) continue;
+      const at = lines.findIndex((l, i) => !used.has(i) && l === added);
+      if (at < 0) continue;
+      used.add(at);
+      let section: string | undefined;
+      for (let i = at - 1; i >= 0 && !section; i--) {
+        const l = lines[i]!;
+        const toml = TOML_SECTION.exec(l);
+        if (toml) section = `[${toml[1]}]`;
+        const json = JSON_SECTION.exec(l);
+        if (json && indent(l) < indent(added)) section = json[2];
+      }
+      out.push(`${m.path}: adds ${text.replace(/,$/, "")} ${section ? `in ${section}` : "at the top level"}`);
+      if (out.length >= max) return out;
+    }
+  }
+  return out;
+}
