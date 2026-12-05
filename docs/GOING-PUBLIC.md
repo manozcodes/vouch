@@ -11,10 +11,8 @@ Delete this file once you're done (or keep it as a record).
 
 ## 1. Fill in the placeholders
 
-- [ ] `CODE_OF_CONDUCT.md`: replace `conduct@vouch.invalid` with a real address people can report conduct problems to.
-- [ ] `SECURITY.md`: replace `security@vouch.invalid` with a real address. It's a fallback; most reports will use GitHub's private reporting (step 5).
-
-A shared inbox or alias is better than a personal address. Remove the `TODO(owner)` comment lines once filled.
+- [x] Reports go through GitHub, so no email address is published: security through private vulnerability reporting (switched on in step 5), conduct through GitHub's Report content or a no-details issue asking for private contact.
+- [ ] Optional: add a project email (an alias, not a personal address) to `SECURITY.md` and `CODE_OF_CONDUCT.md` if you want a channel outside GitHub.
 
 ## 2. Settle the name
 
