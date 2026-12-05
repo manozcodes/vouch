@@ -97,8 +97,8 @@ export function startAgent(
       clearTimeout(timer);
       opts.signal?.removeEventListener("abort", onAbort);
       if (error) log.write(`\n[vouch] could not start ${inv.label}: ${error.message}\n`);
-      log.end();
-      resolve({ exitCode, timedOut, stopped, durationMs: Date.now() - started });
+      // Resolve once the output is on disk, so the caller can read the log's last lines.
+      log.end(() => resolve({ exitCode, timedOut, stopped, durationMs: Date.now() - started }));
     };
     child.on("error", (e) => done(null, e));
     child.on("close", (code) => done(code));
