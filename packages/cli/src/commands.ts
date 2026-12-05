@@ -32,7 +32,8 @@ import {
   type ProofPacket,
 } from "@vouchdev/spec";
 import { costLine, estimateUsd, withProgress, type Ctx } from "./context.ts";
-import { cacheDraft, cachedPacket, cachePacket, readGuidance, recordWrittenTests } from "./learn.ts";
+import { cacheDraft, cachedPacket, readGuidance, recordWrittenTests } from "./learn.ts";
+import { pruneRuns, Run } from "./runs.ts";
 import { trustedConfig } from "./trusted.ts";
 import { fetchIssue, slugify, type Request } from "./issue.ts";
 import { INTENTS_DIR, LocalRepo, VOUCH_DIR } from "./repo.ts";
@@ -108,6 +109,15 @@ mutation:
 budget:
   maxTokens: 300000
   triageModel: claude-haiku-5-5
+
+# \`vouch run <contract>\`: hands the contract to your coding agent's CLI in its own git worktree,
+# verifies the result (with --run), and sends the findings back for up to maxFixRounds fixes. It stops
+# at the merge decision: it never commits, pushes or merges. Read from the target branch, like the rest.
+run:
+  agent: claude-code   # claude-code | codex | command
+  # command: ./scripts/agent.sh   # for agent: command; the prompt is on stdin and in $VOUCH_PROMPT_FILE
+  timeoutSec: 1800     # per agent call
+  maxFixRounds: 3
 
 needsPerson:
   paths: []        # extra globs, e.g. ["src/pricing/**"]
@@ -380,6 +390,11 @@ export interface VerifyOptions {
   branch?: string;
   /** Extra facts for the verifier and the packet (e.g. lane checks against other open PRs). */
   signals?: string[];
+  /**
+   * The run record to write steps and the packet into (a Stop hook session, a `vouch run`
+   * pipeline). Without one, verify starts its own record in .vouch/runs/.
+   */
+  record?: Run;
 }
 
 /** Read JUnit XML from files or folders (searched recursively for *.xml). */
@@ -453,49 +468,70 @@ export async function verify(
   if (vouchFiles.includes(".vouch/policy.yml")) {
     ctx.log(`  note: this change edits .vouch/policy.yml; the policy from ${base} applies until it merges`);
   }
-  const ran = opts.run ? await runChecks(ctx, repo, policy.policy, contract, diff, eco) : undefined;
-  const head = repo.head();
-  const { packet, usage } = await withProgress(ctx, "Verifying", () =>
-    verifyChange(
-      { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests, impact, manifests, guidance: readGuidance(repo, "verification", trusted), contractCheck: check, newContractNeedsReview: opts.newContractNeedsReview ?? false, policy, vouchFiles, reviewers: plan.roles, council: plan.council, reuse, budget: policy.policy.budget, ...(ran?.commands.length ? { commands: ran.commands } : {}), ...(ran?.mutation ? { mutation: ran.mutation } : {}), ...(ran?.testsRan ? { testsRan: true } : {}), ...(ran?.flags.length ? { flags: ran.flags } : {}), checks: { depth: plan.depth, reason: plan.reason }, ...(testRun ? { testRun } : {}) },
-      ctx.llm,
-    ),
-  );
-  ctx.log(costLine(usage, packet.verifier.model, resolveBackend(ctx.llm)));
-  if (packet.budget?.overBudget) {
-    ctx.log(`  budget: estimated ${Math.round(packet.budget.estimatedTokens / 1000)}k tokens, over the ${Math.round(packet.budget.maxTokens / 1000)}k limit; ran a triage check only (not fully verified)`);
-  }
-  const total = { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens };
+  const own = !opts.record;
+  // A plain verify never fails because its record couldn't be written; recheck then just runs in full.
+  const record = opts.record ?? Run.start(repo.root, { kind: "verify", contract: contract.id, bestEffort: true });
+  const branch = opts.branch ?? repo.branch();
+  if (own) record.update({ base, ...(branch ? { branch } : {}) });
+  try {
+    const ran = opts.run
+      ? await record.step("checks", () => runChecks(ctx, repo, policy.policy, contract, diff, eco), (r) => [`${r.commands.filter((c) => c.ok).length}/${r.commands.length} check(s) passed`, r.mutation ? `${r.mutation.killed}/${r.mutation.total} deliberate bugs caught` : ""].filter(Boolean).join(", "))
+      : undefined;
+    const head = repo.head();
+    const { packet, usage } = await record.step("verify", () => withProgress(ctx, "Verifying", () =>
+      verifyChange(
+        { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests, impact, manifests, guidance: readGuidance(repo, "verification", trusted), contractCheck: check, newContractNeedsReview: opts.newContractNeedsReview ?? false, policy, vouchFiles, reviewers: plan.roles, council: plan.council, reuse, budget: policy.policy.budget, ...(ran?.commands.length ? { commands: ran.commands } : {}), ...(ran?.mutation ? { mutation: ran.mutation } : {}), ...(ran?.testsRan ? { testsRan: true } : {}), ...(ran?.flags.length ? { flags: ran.flags } : {}), checks: { depth: plan.depth, reason: plan.reason }, ...(testRun ? { testRun } : {}) },
+        ctx.llm,
+      ),
+    ), (r) => `verdict ${r.packet.verdict}${r.packet.outcome ? `, ${r.packet.outcome.decision}` : ""}${opts.recheck ? " (recheck)" : ""}`);
+    ctx.log(costLine(usage, packet.verifier.model, resolveBackend(ctx.llm)));
+    if (packet.budget?.overBudget) {
+      ctx.log(`  budget: estimated ${Math.round(packet.budget.estimatedTokens / 1000)}k tokens, over the ${Math.round(packet.budget.maxTokens / 1000)}k limit; ran a triage check only (not fully verified)`);
+    }
+    const total = { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens };
 
-  if ((opts.suggestTests || opts.writeTests) && packet.criteria.some((c) => c.status !== "proven")) {
-    const s = await withProgress(ctx, "Drafting tests for the unproven criteria", () =>
-      suggestMissingTests({ contract, packet, diff, existingTests: tests, guidance: readGuidance(repo, "tests", trusted) }, ctx.llm),
-    );
-    ctx.log(costLine(s.usage, packet.verifier.model, resolveBackend(ctx.llm)));
-    total.inputTokens += s.usage.inputTokens;
-    total.outputTokens += s.usage.outputTokens;
-    if (s.tests.length) packet.suggestedTests = s.tests;
-    if (s.manualChecks.length) packet.manualChecks = s.manualChecks;
-    if (opts.writeTests) {
-      const { lines, written } = writeSuggestedTests(repo, s.tests);
-      for (const line of lines) ctx.log(line);
-      recordWrittenTests(repo, contract.id, s.tests, written); // `vouch learn` checks later whether the team kept them
+    if ((opts.suggestTests || opts.writeTests) && packet.criteria.some((c) => c.status !== "proven")) {
+      const s = await withProgress(ctx, "Drafting tests for the unproven criteria", () =>
+        suggestMissingTests({ contract, packet, diff, existingTests: tests, guidance: readGuidance(repo, "tests", trusted) }, ctx.llm),
+      );
+      ctx.log(costLine(s.usage, packet.verifier.model, resolveBackend(ctx.llm)));
+      total.inputTokens += s.usage.inputTokens;
+      total.outputTokens += s.usage.outputTokens;
+      if (s.tests.length) packet.suggestedTests = s.tests;
+      if (s.manualChecks.length) packet.manualChecks = s.manualChecks;
+      if (opts.writeTests) {
+        const { lines, written } = writeSuggestedTests(repo, s.tests);
+        for (const line of lines) ctx.log(line);
+        recordWrittenTests(repo, contract.id, s.tests, written); // `vouch learn` checks later whether the team kept them
+      }
+    }
+
+    const usd = estimateUsd(total, packet.verifier.model, resolveBackend(ctx.llm));
+    packet.cost = { ...total, ...(usd !== undefined ? { usd: Math.round(usd * 10000) / 10000 } : {}) };
+    record.writePacket(packet); // for recheck, `vouch feedback <finding-id>` and outcome tracking
+    ctx.out(opts.json ? JSON.stringify(packet, null, 2) : renderPacketMarkdown(packet, contract));
+    if (opts.out) {
+      const outPath = isAbsolute(opts.out) ? opts.out : resolve(ctx.cwd, opts.out);
+      mkdirSync(dirname(outPath), { recursive: true });
+      writeFileSync(outPath, `${JSON.stringify(packet, null, 2)}\n`);
+    }
+    const tripped =
+      (opts.failOn === "fail" && packet.verdict === "fail") ||
+      (opts.failOn === "attention" && packet.verdict !== "pass");
+    return { packet, exitCode: tripped ? 1 : 0, usage: total, mergeBase };
+  } catch (e) {
+    if (own) record.finish("failed", (e as Error).message.split("\n")[0]);
+    throw e;
+  } finally {
+    if (own) {
+      if (record.record.status === "running") record.finish("done");
+      try {
+        pruneRuns(repo.root);
+      } catch {
+        // a read-only checkout: nothing to tidy
+      }
     }
   }
-
-  const usd = estimateUsd(total, packet.verifier.model, resolveBackend(ctx.llm));
-  packet.cost = { ...total, ...(usd !== undefined ? { usd: Math.round(usd * 10000) / 10000 } : {}) };
-  cachePacket(repo, packet); // for `vouch feedback <finding-id>` and outcome tracking
-  ctx.out(opts.json ? JSON.stringify(packet, null, 2) : renderPacketMarkdown(packet, contract));
-  if (opts.out) {
-    const outPath = isAbsolute(opts.out) ? opts.out : resolve(ctx.cwd, opts.out);
-    mkdirSync(dirname(outPath), { recursive: true });
-    writeFileSync(outPath, `${JSON.stringify(packet, null, 2)}\n`);
-  }
-  const tripped =
-    (opts.failOn === "fail" && packet.verdict === "fail") ||
-    (opts.failOn === "attention" && packet.verdict !== "pass");
-  return { packet, exitCode: tripped ? 1 : 0, usage: total, mergeBase };
 }
 
 /** The contract to verify: explicit path or id, else the only one, else the one named in the branch. */

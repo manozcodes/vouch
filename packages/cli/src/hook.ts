@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 import type { ProofPacket } from "@vouchdev/spec";
 import { pickContract, verify } from "./commands.ts";
 import type { Ctx } from "./context.ts";
 import { LocalRepo, VOUCH_DIR } from "./repo.ts";
+import { pruneRuns, Run, type HookState } from "./runs.ts";
 
 /**
  * The Stop hook: when a coding agent says it's done, check its work against the contract
@@ -20,39 +20,10 @@ export type HookResult =
   | { kind: "note"; message: string }
   | { kind: "block"; reason: string };
 
-interface SessionState {
-  rounds: number;
-  lastDiffHash?: string;
-  lastVerdict?: string;
-  nudged?: boolean;
-  updated: string;
-}
-interface HookState {
-  sessions: Record<string, SessionState>;
-}
-
 export const MAX_ROUNDS = 3;
-const WEEK = 7 * 86_400_000;
 
-function statePath(repo: LocalRepo): string {
-  return repo.path(VOUCH_DIR, ".cache", "hook-state.json");
-}
-
-function readState(repo: LocalRepo): HookState {
-  try {
-    return JSON.parse(readFileSync(statePath(repo), "utf8")) as HookState;
-  } catch {
-    return { sessions: {} };
-  }
-}
-
-function writeState(repo: LocalRepo, state: HookState, now: Date): void {
-  // Forget sessions untouched for a week so the file stays small.
-  for (const [k, s] of Object.entries(state.sessions)) if (now.getTime() - Date.parse(s.updated) > WEEK) delete state.sessions[k];
-  const p = statePath(repo);
-  mkdirSync(dirname(p), { recursive: true });
-  writeFileSync(p, `${JSON.stringify(state, null, 2)}\n`);
-}
+/** Each agent session is one run record (`.vouch/runs/hook-…`); its rounds are the record's steps. */
+export const hookRunId = (session: string) => `hook-${createHash("sha256").update(session).digest("hex").slice(0, 12)}`;
 
 export interface StopHookInput {
   /** Where the agent works. */
@@ -61,6 +32,19 @@ export interface StopHookInput {
   session: string;
   maxRounds?: number;
   now?: Date;
+}
+
+/** A session started before run records existed keeps its round count (from .vouch/.cache/hook-state.json). */
+function legacyHookState(repo: LocalRepo, session: string): HookState | undefined {
+  try {
+    const old = JSON.parse(readFileSync(repo.path(VOUCH_DIR, ".cache", "hook-state.json"), "utf8")) as { sessions?: Record<string, Omit<HookState, "session"> & { updated?: string }> };
+    const s = old.sessions?.[session];
+    if (!s) return undefined;
+    const { updated: _u, ...rest } = s;
+    return { ...rest, session };
+  } catch {
+    return undefined;
+  }
 }
 
 export async function runStopHook(ctx: Ctx, input: StopHookInput): Promise<HookResult> {
@@ -74,9 +58,9 @@ export async function runStopHook(ctx: Ctx, input: StopHookInput): Promise<HookR
   }
   if (!existsSync(repo.path(VOUCH_DIR))) return { kind: "allow" }; // Vouch isn't set up here
 
-  const state = readState(repo);
-  const s: SessionState = (state.sessions[input.session] ??= { rounds: 0, updated: now.toISOString() });
-  s.updated = now.toISOString();
+  const run = Run.start(repo.root, { kind: "hook", id: hookRunId(input.session), now: () => now });
+  const s: HookState = (run.record.hook ??= legacyHookState(repo, input.session) ?? { session: input.session, rounds: 0 });
+  let error: string | undefined;
 
   try {
     try {
@@ -115,7 +99,8 @@ export async function runStopHook(ctx: Ctx, input: StopHookInput): Promise<HookR
       };
     }
 
-    const { packet } = await verify(ctx, { testContextKb: 24, json: false, failOn: "never", recheck: s.rounds > 0 });
+    run.update({ status: "running" });
+    const { packet } = await verify(ctx, { testContextKb: 24, json: false, failOn: "never", recheck: s.rounds > 0, record: run });
     s.rounds++;
     s.lastDiffHash = hash;
     s.lastVerdict = packet.verdict;
@@ -126,9 +111,14 @@ export async function runStopHook(ctx: Ctx, input: StopHookInput): Promise<HookR
     return { kind: "block", reason: blockReason(packet, s.rounds, maxRounds) };
   } catch (e) {
     // Credentials, a nested session, a network error: report it, never trap the agent.
-    return { kind: "note", message: `Vouch couldn't check this work: ${(e as Error).message.split("\n")[0]}` };
+    error = (e as Error).message.split("\n")[0];
+    return { kind: "note", message: `Vouch couldn't check this work: ${error}` };
   } finally {
-    writeState(repo, state, now);
+    // The session can come back (the agent tries to stop again), so the record stays reopenable.
+    if (error) run.event("error", { error });
+    const status = error ? "failed" : s.lastVerdict === "pass" || !s.lastVerdict ? "done" : s.rounds >= maxRounds ? "failed" : "running";
+    run.update({ status, ...(error ? { error } : {}) });
+    pruneRuns(repo.root, now);
   }
 }
 

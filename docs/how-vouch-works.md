@@ -14,6 +14,8 @@ Vouch doesn't have one right way to be used. A solo builder prompting an agent i
 | **Council** | The risk call made by independent seats that never see each other's answer; the strictest wins. | `verification.council` |
 | **Fixed rules** | Turn evidence into a verdict and a merge decision: auto, sample or needs-you. No model decides those. | `needsPerson:`, `override:` in `policy.yml`; `review:` in a contract |
 | **Proof Packet** | The result: decision first, one line of why, details folded until you need them. | Read it in the terminal, as a PR comment, or as JSON (`--json`) |
+| **Run record** | Every run (`vouch verify`, `vouch run`, a Stop hook session) is a folder of plain files: steps, an event log, prompts, agent output and packets. | `vouch run status`; read `.vouch/runs/<id>/` |
+| **Pipeline** | `vouch run`: contract → worktree → build with your agent's CLI → verify → fix up to 3 times → stop at the merge decision. Fixed steps, one agent, no model choosing what's next. | `run:` in `policy.yml` |
 | **Ledger** | Records every decision and what happened after merging, so you can see whether to trust it more. | `vouch ledger`; the GitHub Action writes it |
 
 ## The design choices, and how to bend them

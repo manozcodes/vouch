@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Ctx } from "./context.ts";
-import { formatHookOutput, hookStop, parseHookInput, runStopHook } from "./hook.ts";
+import { formatHookOutput, hookRunId, hookStop, parseHookInput, runStopHook } from "./hook.ts";
 import { HOOK_COMMAND, installClaudeCode, installCursor } from "./hook-install.ts";
 import { LocalRepo } from "./repo.ts";
 import { existsSync, readFileSync } from "node:fs";
@@ -117,6 +117,11 @@ describe("the Stop hook", () => {
       expect(fourth.kind).toBe("note");
       expect(fourth.kind === "note" && fourth.message).toContain("still not vouched for after 3 rounds");
       expect(m.calls()).toBe(3);
+
+      // The session is one run record: its rounds, each verify step and each packet.
+      const record = JSON.parse(readFileSync(join(root, ".vouch/runs", hookRunId("s1"), "run.json"), "utf8"));
+      expect(record).toMatchObject({ kind: "hook", status: "failed", packets: 3, hook: { session: "s1", rounds: 3, lastVerdict: "attention" } });
+      expect(record.steps.map((s: { name: string }) => s.name)).toEqual(["verify", "verify", "verify"]);
     });
 
     it("lets the agent stop once the change is vouched for", async () => {
@@ -132,6 +137,17 @@ describe("the Stop hook", () => {
       const r = await hook(m.client);
       expect(r.kind).toBe("note");
       expect(r.kind === "note" && r.message).toMatch(/^Vouch couldn't check this work: /);
+      const record = JSON.parse(readFileSync(join(root, ".vouch/runs", hookRunId("s1"), "run.json"), "utf8"));
+      expect(record).toMatchObject({ kind: "hook", status: "failed", error: expect.stringContaining("credentials") });
+    });
+
+    it("keeps the round count of a session started before run records existed", async () => {
+      write(".vouch/.cache/hook-state.json", JSON.stringify({ sessions: { s1: { rounds: 3, lastVerdict: "attention", updated: "2026-12-05T00:00:00Z" } } }));
+      write("src/refund.ts", "export const refund = (n = 1) => n;\n");
+      const m = model();
+      const r = await hook(m.client);
+      expect(r.kind === "note" && r.message).toContain("still not vouched for after 3 rounds");
+      expect(m.calls()).toBe(0);
     });
   });
 });
@@ -218,7 +234,7 @@ describe("vouch hook in the CLI's own lists", () => {
     expect(code).toBe(0);
     expect(out).toContain("  vouch hook install [--agent claude-code|cursor]");
     expect(out).toContain("  vouch hook stop --agent claude-code|cursor");
-    expect(out).toContain("Model options (new, verify, rank, learn, hook, mcp)");
+    expect(out).toContain("Model options (new, verify, run, rank, learn, hook, mcp)");
   });
 
   it("checks --agent before running, and suggests what was meant", async () => {
