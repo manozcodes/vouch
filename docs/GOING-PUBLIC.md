@@ -97,8 +97,8 @@ EOF
   - `/vouch confirm|dismiss` replies on PR comments, recorded as feedback by the Action;
   - a JSON Schema for contracts, for editor autocomplete;
   - an HTTP (remote) mode for `vouch mcp`, and listing it in MCP registries.
-- [ ] Add a short demo (GIF or asciinema) of `vouch new` → `vouch verify` to the top of the README.
-- [ ] Write up the backtest results as the launch post: what worked (packets named the real cause of 61% of reverts that stated one, against 0% for a control), and what didn't (no revert prediction). Link it from the README.
+- [x] Add a short demo (GIF or asciinema) of `vouch new` → `vouch verify` to the top of the README.
+- [x] Write up the backtest results as the launch post: what worked (packets named the real cause of 61% of reverts that stated one, against 0% for a control), and what didn't (no revert prediction). Link it from the README.
 - [ ] List the Action on the GitHub Marketplace, and tag Action releases (`v1`) so users can pin one.
 
 ## 7. Publish to npm
