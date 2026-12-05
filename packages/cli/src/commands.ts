@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   draftContract,
   analyzeImpact,
+  changedManifests,
   reusableReviews,
   findExistingTests,
   interviewQuestions,
@@ -397,6 +398,8 @@ export async function verify(
   const targetTip = repo.resolve(base);
   const impact = analyzeImpact(repo, mergeBase, diff, 12, targetTip, eco);
   for (const s of opts.signals ?? []) if (!impact.signals.includes(s)) impact.signals.push(s);
+  // The working copy: verify judges uncommitted edits too.
+  const manifests = changedManifests(diff, (p) => (existsSync(repo.path(p)) ? readFileSync(repo.path(p), "utf8") : undefined), eco);
   ctx.log(`Verifying against ${path} (base ${base} @ ${mergeBase.slice(0, 8)}${targetTip !== mergeBase ? `, target tip ${targetTip.slice(0, 8)}` : ""})`);
   ctx.log(`  context: ${tests.length} existing test file(s)${tests.length ? `: ${tests.slice(0, 10).map((t) => t.path).join(", ")}` : ""}`);
   if (impact.signals.length || impact.symbols.some((s) => s.dependents)) {
@@ -422,7 +425,7 @@ export async function verify(
   const head = repo.head();
   const { packet, usage } = await withProgress(ctx, "Verifying", () =>
     verifyChange(
-      { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests, impact, guidance: readGuidance(repo, "verification", trusted), contractCheck: check, newContractNeedsReview: opts.newContractNeedsReview ?? false, policy, vouchFiles, reviewers: plan.roles, council: plan.council, reuse, checks: { depth: plan.depth, reason: plan.reason }, ...(testRun ? { testRun } : {}) },
+      { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests, impact, manifests, guidance: readGuidance(repo, "verification", trusted), contractCheck: check, newContractNeedsReview: opts.newContractNeedsReview ?? false, policy, vouchFiles, reviewers: plan.roles, council: plan.council, reuse, checks: { depth: plan.depth, reason: plan.reason }, ...(testRun ? { testRun } : {}) },
       ctx.llm,
     ),
   );
