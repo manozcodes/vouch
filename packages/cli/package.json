@@ -18,7 +18,7 @@
     "url": "https://github.com/manozcodes/vouch/issues"
   },
   "bin": {
-    "vouch": "./dist/vouch.mjs"
+    "vouch": "dist/vouch.mjs"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.16.0",

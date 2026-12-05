@@ -22,7 +22,6 @@ This applies in every project space (issues, pull requests, discussions, chat) a
 
 ## Reporting and enforcement
 
-<!-- TODO(owner): replace conduct@vouch.invalid with the real address before going public. -->
-If something here is broken, report it privately to the maintainers by email at **conduct@vouch.invalid**. Reports are read promptly and kept confidential. The maintainers decide on a response in proportion to the harm: a private conversation, a public or private warning, or a temporary or permanent ban from the project's spaces.
+If something here is broken, report it privately. For abuse or harassment in an issue, pull request or discussion, use GitHub's **Report content** (the `…` menu on the comment). Anything else: open an issue titled "Conduct report: please contact me" with **no details**, and a maintainer will contact you privately. Reports are read promptly and kept confidential. The maintainers decide on a response in proportion to the harm: a private conversation, a public or private warning, or a temporary or permanent ban from the project's spaces.
 
 This code is adapted from the [Contributor Covenant](https://www.contributor-covenant.org), version 2.1.

@@ -4,8 +4,7 @@ Vouch reads code changes, runs in CI with access to an API key, and its verdicts
 
 ## Reporting a vulnerability
 
-<!-- TODO(owner): replace security@vouch.invalid with the real address before going public. -->
-Please **don't open a public issue.** Report it privately through GitHub: **Security → Report a vulnerability** on this repository. If that isn't available to you, email **security@vouch.invalid**. Include what you found, how to reproduce it, and what it could let an attacker do. You'll get an acknowledgement within a few days. We'll agree a fix and disclosure date with you, and credit you unless you'd rather not be.
+Please **don't open a public issue about the vulnerability.** Report it privately through GitHub: **Security → Report a vulnerability** on this repository. Only the maintainers can see it. If that button isn't available to you, open an issue titled "Security contact request" with **no details**, and a maintainer will set up a private report with you. Include what you found, how to reproduce it, and what it could let an attacker do. You'll get an acknowledgement within a few days. We'll agree a fix and disclosure date with you, and credit you unless you'd rather not be.
 
 Supported: the latest release and `main`.
 
