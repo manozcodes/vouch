@@ -1,4 +1,4 @@
-import { analyzeImpact, findExistingTests, resolveBackend, verifyChange } from "@vouchdev/core";
+import { analyzeImpact, changedManifests, findExistingTests, resolveBackend, verifyChange } from "@vouchdev/core";
 import { reviewersFor, type ProofPacket } from "@vouchdev/spec";
 import { costLine, estimateUsd, withProgress, type Ctx } from "./context.ts";
 import { pickContract } from "./commands.ts";
@@ -92,6 +92,18 @@ export async function rank(ctx: Ctx, opts: RankOptions): Promise<Ranked[]> {
     const { tests } = findExistingTests(repo, change.mergeBase, contract, change.diff, 24, eco);
     const impact = analyzeImpact(repo, change.mergeBase, change.diff, 12, targetTip, eco);
     const plan = reviewersFor(policy.policy, contract.risk, diffKb);
+    const sha = repo.resolve(branch);
+    const manifests = changedManifests(
+      change.diff,
+      (p) => {
+        try {
+          return repo.show(sha, p);
+        } catch {
+          return undefined;
+        }
+      },
+      eco,
+    );
     const { packet, usage } = await withProgress(ctx, `Verifying ${branch}`, () =>
       verifyChange(
         {
@@ -100,6 +112,7 @@ export async function rank(ctx: Ctx, opts: RankOptions): Promise<Ranked[]> {
           subject: { repo: repo.slug(), headSha: repo.resolve(branch) },
           existingTests: tests,
           impact,
+          manifests,
           guidance: readGuidance(repo, "verification", trusted),
           policy,
           reviewers: plan.roles,

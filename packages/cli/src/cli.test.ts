@@ -470,6 +470,14 @@ describe("vouch verify", () => {
     expect(h.log.join("\n")).toContain("this change edits .vouch/policy.yml");
   });
 
+  it("gives the verifier changed package manifests whole, from the working copy", async () => {
+    write(root, "package.json", '{\n  "name": "shop",\n  "devDependencies": {\n    "vitest": "^3.0.0"\n  }\n}\n'); // uncommitted, untracked
+    const { client, prompts } = fakeModel(verdict("proven"));
+    expect(await main(["verify", "--fail-on", "never"], harness(root, client).ctxFor)).toBe(0);
+    expect(prompts[0]).toContain("## Changed package manifests, whole, after the change");
+    expect(prompts[0]).toContain('### package.json\n\n```\n{\n  "name": "shop",\n  "devDependencies": {');
+  });
+
   it("--recheck re-runs the verifier and only the reviewers that blocked last time", async () => {
     git(root, "stash", "-u", "-q");
     git(root, "checkout", "-q", "main");

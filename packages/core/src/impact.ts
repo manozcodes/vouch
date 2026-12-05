@@ -241,3 +241,36 @@ export function renderImpactForPrompt(impact: Impact): string {
   }
   return lines.join("\n");
 }
+
+/** A changed package manifest as it is after the change, for the verifier. */
+export interface ManifestFile {
+  path: string;
+  content: string;
+  truncated: boolean;
+}
+
+/**
+ * The package manifests a change edits (package.json, pyproject.toml, Cargo.toml…), read whole
+ * after the change. A diff shows only a few lines around each edit, so on its own it can't say
+ * whether an added line is in dependencies or devDependencies; the whole file can. Lockfiles and
+ * build config are left out, and each file and the count are capped to keep the prompt small.
+ */
+export function changedManifests(
+  diff: string,
+  read: (path: string) => string | undefined,
+  eco: Ecosystems = DEFAULT_ECOSYSTEMS,
+  opts: { maxFiles?: number; maxBytes?: number } = {},
+): ManifestFile[] {
+  const maxFiles = opts.maxFiles ?? 4;
+  const maxBytes = opts.maxBytes ?? 8 * 1024;
+  const out: ManifestFile[] = [];
+  for (const f of parseDiff(diff)) {
+    if (out.length >= maxFiles) break;
+    if (eco.kindOf(f.file) !== "manifest" || isSupportFile(f.file)) continue;
+    const content = read(f.file);
+    if (content === undefined) continue; // deleted
+    const truncated = Buffer.byteLength(content) > maxBytes;
+    out.push({ path: f.file, content: truncated ? content.slice(0, maxBytes) : content, truncated });
+  }
+  return out;
+}
