@@ -26,7 +26,7 @@ Vouch works with any language or stack, runs locally or as a GitHub Action, and 
 npm install -g @vouchdev/cli
 ```
 
-That's the whole install once the first npm release is out (see [docs/GOING-PUBLIC.md](docs/GOING-PUBLIC.md)). Until then, or to work on Vouch itself, install from source. This repository is private for now; ask the owner to add you as a collaborator first.
+That's the whole install. To work on Vouch itself, install from source instead:
 
 ```bash
 git clone https://github.com/manozcodes/vouch.git
@@ -228,7 +228,7 @@ The example workflow cancels an outdated run when you push again. The checkout n
 
 **Using your Claude plan instead of an API key.** In a repository you own, you can run the verifier on your own Claude Pro, Max, Ultra, Team or Enterprise plan. Run `claude setup-token` once (it prints a token that lasts a year), store the token as a `CLAUDE_CODE_OAUTH_TOKEN` repository secret, and pass `claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}` instead of `anthropic-api-key`. The Action then installs Claude Code and runs it on your plan; usage counts against your plan's limits, and an API key, if also given, is ignored. The token is tied to your subscription, so for team or shared repositories use an API key ([Claude Code docs](https://code.claude.com/docs/en/github-actions)).
 
-**While this repository is private,** `uses: manozcodes/vouch@main` only works in other repositories owned by the same account, after enabling *Settings → Actions → General → Access* on this repository. Friends with their own repositories can use the CLI locally for now; the Action works for everyone once the repository (or a published copy of the Action) is public.
+`uses: manozcodes/vouch@main` works in any repository. To stay on a released version instead of the latest `main`, use a tag, for example `manozcodes/vouch@v0.6.0`.
 
 ## Backtest
 
