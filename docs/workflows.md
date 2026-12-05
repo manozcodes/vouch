@@ -10,6 +10,7 @@ Pick the setup closest to how you work. They all use the same contract, verifier
 | On a team with pull requests | [Every PR gets a Proof Packet](#every-pr-gets-a-proof-packet) |
 | Running several agents on one task | [Best of N](#best-of-n) |
 | Splitting work across agents | [Lanes](#lanes) |
+| Handing a contract to an agent and coming back to a result | [Vouch drives the agent](#vouch-drives-the-agent) |
 | Letting agents work overnight | [Unattended runs](#unattended-runs) |
 
 First, once per machine: `pnpm run setup` in the Vouch folder, then `vouch doctor` in your project. It says what's missing and how to fix it.
@@ -95,14 +96,26 @@ lanes:
 
 `vouch check` warns when lanes overlap on existing files. Agents see their lanes through MCP, and the packet reports each lane and flags files outside every lane. Keep work in a single lane when its steps depend on each other: parallel agents only pay off when the parts really are separate.
 
+## Vouch drives the agent
+
+For when you've written the contract and want the agent to take it from there:
+
+```bash
+vouch new --title "Let support refund single items"   # the contract
+vouch run let-support-refund-single-items             # build, verify, fix, stop at the decision
+vouch run status latest                               # what happened, step by step
+```
+
+Pick the agent once in `.vouch/policy.yml` (`run.agent`: `claude-code`, `codex`, or your own `command`). The agent works in its own worktree; Vouch checks each attempt and sends back only what's still open, up to three times. You get the packet and a worktree to review, commit and push. One agent, one contract, one step at a time: nothing runs in parallel and nothing merges by itself.
+
 ## Unattended runs
 
 For agents that work while you sleep:
 
-1. Install the Stop hook, so every finish is checked.
+1. Use `vouch run` (from cron or CI), or install the Stop hook, so every finish is checked.
 2. Keep the policy in shadow mode, or require approval for "needs-you", so nothing risky merges unseen.
 3. Set a `budget:` so one oversized change can't run up costs.
-4. In the morning, read the ledger (`vouch ledger`) and the packets, not every diff.
+4. In the morning, read `vouch run status`, the ledger (`vouch ledger`) and the packets, not every diff.
 
 ## Make it yours
 

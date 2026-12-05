@@ -108,7 +108,7 @@ export class LocalRepo extends GitReader {
   vouchFilesChanged(mergeBase: string): string[] {
     const tracked = this.run("diff", "--name-only", "--no-color", mergeBase, "--", VOUCH_DIR).split("\n");
     const untracked = this.run("ls-files", "--others", "--exclude-standard", "--full-name", "--", VOUCH_DIR).split("\n");
-    return [...new Set([...tracked, ...untracked].filter(Boolean))].filter((f) => !/^\.vouch\/(signals\.jsonl$|\.cache\/)/.test(f));
+    return [...new Set([...tracked, ...untracked].filter(Boolean))].filter((f) => !/^\.vouch\/(signals\.jsonl$|\.cache\/|runs\/)/.test(f));
   }
 
   /** Files tracked in the index, as repo-root-relative paths even when run from a subfolder. */

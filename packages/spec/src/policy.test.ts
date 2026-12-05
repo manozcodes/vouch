@@ -24,9 +24,17 @@ describe("merge policy file", () => {
       mutation: { maxMutants: 20, timeBudgetSec: 300 },
       budget: { maxTokens: 300_000, triageModel: "claude-haiku-5-5" },
       needsPerson: { paths: [], blastRadius: 10 },
+      run: { agent: "claude-code", timeoutSec: 1800, maxFixRounds: 3 },
       override: [],
     });
     expect(parsePolicy("policy: 1\nmode: live\n").mode).toBe("live");
+  });
+
+  it("takes the agent `vouch run` hands work to, and needs a command for agent: command", () => {
+    expect(parsePolicy("policy: 1\nrun:\n  agent: codex\n  maxFixRounds: 1\n").run).toEqual({ agent: "codex", timeoutSec: 1800, maxFixRounds: 1 });
+    expect(parsePolicy("policy: 1\nrun:\n  agent: command\n  command: ./agent.sh\n").run.command).toBe("./agent.sh");
+    expect(() => parsePolicy("policy: 1\nrun:\n  agent: command\n")).toThrow(/needs a command/);
+    expect(() => parsePolicy("policy: 1\nrun:\n  agent: devin\n")).toThrow(PolicyParseError);
   });
 
   it("rejects unknown keys, unknown rules and overrides without a reason", () => {

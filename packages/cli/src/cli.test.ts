@@ -164,7 +164,7 @@ describe("vouch init --action", () => {
       "Note: --fail-on has no effect on 'vouch new' (it is for 'vouch verify'), so it was ignored. Run 'vouch new --help' for its options.",
     ]);
     expect(ignoredOptions("ledger", ["json", "base", "base"])).toEqual([
-      "Note: --base has no effect on 'vouch ledger' (it is for 'vouch verify', 'vouch rank'), so it was ignored. Run 'vouch ledger --help' for its options.",
+      "Note: --base has no effect on 'vouch ledger' (it is for 'vouch verify', 'vouch run', 'vouch rank'), so it was ignored. Run 'vouch ledger --help' for its options.",
     ]);
     expect(ignoredOptions("verify", ["json", "fail-on", "test-results", "backend"])).toEqual([]);
     expect(ignoredOptions("nope", ["json"])).toEqual([]);
@@ -587,7 +587,7 @@ describe("vouch verify", () => {
     // Without a cached packet there's nothing to reuse: a full run.
     const third = fakeModel(verdict("proven"), { findings: [] }, side);
     const fresh = harness(root, third.client);
-    rmSync(join(root, ".vouch/.cache"), { recursive: true });
+    rmSync(join(root, ".vouch/runs"), { recursive: true });
     expect(await main(["verify", "--json", "--fail-on", "never", "--recheck"], fresh.ctxFor)).toBe(0);
     expect(third.prompts).toHaveLength(3);
     expect(fresh.log.join("\n")).toContain("recheck: nothing to reuse from the last run; checking in full");

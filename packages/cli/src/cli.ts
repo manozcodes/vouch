@@ -5,6 +5,8 @@ import { doctor } from "./doctor.ts";
 import { feedback, learn } from "./learn.ts";
 import { localLedger, renderStats } from "./ledger.ts";
 import { rank } from "./rank.ts";
+import { runPipeline } from "./pipeline.ts";
+import { findRun, listRuns, renderRun, renderRunList } from "./runs.ts";
 import { hookStop, type HookAgent } from "./hook.ts";
 import { hookInstall } from "./hook-install.ts";
 import { LocalRepo } from "./repo.ts";
@@ -32,6 +34,9 @@ Usage:
   vouch feedback <id> confirm|dismiss ["why"] [--contract id]
                                      judge one finding (AC1, R1, S1, T1) from the last packet
   vouch learn [--yes] [--no-propose] refresh the repo profile and propose team conventions from feedback
+  vouch run <contract> [--base main] [--in-place]
+                                     hand the contract to your agent's CLI, verify, send findings back to fix, stop at the merge decision
+  vouch run status [id] [--json]     what each run did, step by step (from .vouch/runs/)
   vouch rank <contract> <branch> <branch> [...] [--base main] [--json]
                                      best of N: verify several attempts at one contract and rank them
   vouch hook install [--agent claude-code|cursor]
@@ -42,7 +47,7 @@ Usage:
   vouch mcp                          run as an MCP server so coding agents can read contracts and verify their work
   vouch completion [bash|zsh|fish]   print a tab-completion script for your shell (see the comment at its top)
 
-Model options (new, verify, rank, learn, hook, mcp): --model ID (default claude-opus-5-5 or VOUCH_MODEL), --effort low|medium|high
+Model options (new, verify, run, rank, learn, hook, mcp): --model ID (default claude-opus-5-5 or VOUCH_MODEL), --effort low|medium|high
   --backend api           Anthropic API, billed as API credits (default; ANTHROPIC_API_KEY or 'ant auth login')
   --backend claude-code   your own Claude Pro/Max plan through the local 'claude' CLI (personal use only)
   Or set VOUCH_BACKEND. --issue uses the gh CLI.
@@ -74,6 +79,7 @@ const OPTIONS = {
   "write-tests": { type: "boolean", default: false },
   recheck: { type: "boolean", default: false },
   run: { type: "boolean", default: false },
+  "in-place": { type: "boolean", default: false },
   agent: { type: "string" },
   model: { type: "string" },
   effort: { type: "string" },
@@ -93,7 +99,7 @@ const CHOICES: Partial<Record<keyof typeof OPTIONS, readonly string[]>> = {
 };
 /** Options that take a size in KB; test-context-kb may be 0 to send no test files. */
 const KB: Partial<Record<keyof typeof OPTIONS, { min: number; example: number }>> = { "test-context-kb": { min: 0, example: 24 }, "max-diff-kb": { min: 1, example: 300 } };
-const COMMANDS = ["doctor", "init", "new", "verify", "refine", "check", "feedback", "learn", "rank", "hook", "ledger", "mcp", "completion"] as const;
+const COMMANDS = ["doctor", "init", "new", "verify", "run", "refine", "check", "feedback", "learn", "rank", "hook", "ledger", "mcp", "completion"] as const;
 
 type Option = keyof typeof OPTIONS;
 const MODEL: Option[] = ["model", "effort", "backend"];
@@ -103,6 +109,7 @@ const ACCEPTS: Record<(typeof COMMANDS)[number], Option[]> = {
   init: ["action"],
   new: ["issue", "title", "body", "id", "no-interview", "dry-run", "force", ...MODEL],
   verify: ["base", "json", "out", "fail-on", "test-context-kb", "suggest-tests", "test-results", "max-diff-kb", "write-tests", "recheck", "run", ...MODEL],
+  run: ["base", "in-place", "json", ...MODEL],
   refine: ["yes", "check"],
   check: [],
   feedback: ["contract"],
@@ -134,6 +141,7 @@ export function completionSpec(): CompletionSpec {
     positionals: {
       verify: { kinds: ["contract"] },
       refine: { kinds: ["contract"] },
+      run: { kinds: ["contract"] },
       rank: { kinds: ["contract"], rest: "branch" },
       hook: { kinds: ["hook"] },
       feedback: { kinds: ["", "verdict"] },
@@ -289,6 +297,34 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
           failOn,
         });
         return exitCode;
+      }
+      case "run": {
+        if (rest[0] === "status") {
+          const root = new LocalRepo(ctx.cwd).root;
+          if (rest[1]) {
+            const r = findRun(root, rest[1]);
+            ctx.out(values.json ? JSON.stringify(r, null, 2) : renderRun(root, r));
+          } else {
+            const runs = listRuns(root);
+            ctx.out(values.json ? JSON.stringify(runs, null, 2) : renderRunList(runs));
+          }
+          return 0;
+        }
+        // Ctrl-C stops the agent and records the run as stopped, instead of leaving it "running".
+        const abort = new AbortController();
+        const onInt = () => abort.abort();
+        process.once("SIGINT", onInt);
+        try {
+          const { exitCode } = await runPipeline(ctx, {
+            ...(rest[0] ? { contract: rest[0] } : {}),
+            ...(values.base ? { base: values.base } : {}),
+            inPlace: values["in-place"],
+            signal: abort.signal,
+          });
+          return exitCode;
+        } finally {
+          process.removeListener("SIGINT", onInt);
+        }
       }
       case "refine":
         return await refine(ctx, { ...(rest[0] ? { contract: rest[0] } : {}), yes: values.yes, check: values.check });

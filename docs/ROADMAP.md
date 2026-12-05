@@ -44,8 +44,8 @@ Vouch grows from a check into a **harness**: it runs a fixed series of steps aro
 
 | Release | Phase | Scope | Out of scope |
 |---|---|---|---|
-| **v0.7** | **H1: Everything is a file** | `.vouch/runs/<id>/` holds one record per run (steps, status, an event log); `vouch run status` reads it. Packets, recheck state and hook state move into it. | New model calls or agents |
-| **v0.7** | **H2: A sequential pipeline** | `vouch run <contract>`: check the contract → build (hand off to the agent's own CLI, chosen in `policy.yml`) → `verify --run` → fix loop (up to 3 rechecks) → stop at the merge decision. Each run gets its own git worktree; steps advance mechanically. | Parallel runs, a scheduler, merging by itself |
+| **v0.7** (built) | **H1: Everything is a file** | `.vouch/runs/<id>/` holds one record per run (steps, status, an event log); `vouch run status` reads it. Packets, recheck state and hook state move into it. | New model calls or agents |
+| **v0.7** (built) | **H2: A sequential pipeline** | `vouch run <contract>`: check the contract → build (hand off to the agent's own CLI, chosen in `policy.yml`) → `verify --run` → fix loop (up to 3 rechecks) → stop at the merge decision. Each run gets its own git worktree; steps advance mechanically. | Parallel runs, a scheduler, merging by itself |
 | **v0.8** | **H3: Skills as steps** | Each step is a skill (`SKILL.md`); `policy.yml` lists the pipeline (`pipeline: [plan, build, verify, review, reflect]`). Default skills ship with Vouch; teams swap or add their own. | A plugin API or new code paths |
 | **v0.8** | **H4: Brain and reflection** | A `reflect` step turns repeated findings into notes, conventions or lint rules (item 11 below), building on `learn`, feedback and the ledger. Relevant notes go to the build step. | Notes applied without a person's approval |
 | later | **H5: Earned parallelism** | Lanes and best of N (`vouch rank`) as pipeline options, only once the ledger shows the single-agent pipeline is reliable. | Parallel by default |

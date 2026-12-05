@@ -119,6 +119,22 @@ export const MergePolicy = z
       })
       .strict()
       .prefault({}),
+    /**
+     * `vouch run <contract>`: the sequential pipeline. Vouch hands the contract to the agent's own
+     * CLI, verifies the result, and sends the findings back for up to `maxFixRounds` fixes, then
+     * stops at the merge decision. Read from the target branch, so a change can't pick what runs.
+     * `agent: command` runs `command` in a shell with the prompt on stdin and in $VOUCH_PROMPT_FILE.
+     */
+    run: z
+      .object({
+        agent: z.enum(["claude-code", "codex", "command"]).default("claude-code"),
+        command: z.string().min(1).optional(),
+        timeoutSec: z.number().int().positive().max(14_400).default(1800),
+        maxFixRounds: z.number().int().min(0).max(10).default(3),
+      })
+      .strict()
+      .refine((r) => r.agent !== "command" || r.command, { message: "agent: command needs a command to run", path: ["command"] })
+      .prefault({}),
     /** Turning off a built-in rule is visible in every packet, with its reason. */
     override: z
       .array(z.object({ rule: RuleName, reason: z.string().trim().min(10, "say why in a sentence (at least 10 characters)") }))

@@ -83,7 +83,7 @@ describe("feedback on findings", () => {
     expect((await run(["feedback", "R2", "dismiss"], model().client)).log).toContain("Already recorded");
     expect(typeof signals()[0].by).toBe("string"); // who recorded it
     expect((await run(["feedback", "R9", "confirm"], model().client)).code).toBe(2);
-    expect(read(".vouch/.gitignore")).toContain(".cache/");
+    expect(read(".vouch/runs/.gitignore")).toContain("*"); // run records ignore themselves; no tracked file changes
   });
 });
 

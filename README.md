@@ -122,6 +122,8 @@ vouch verify --suggest-tests         # also drafts the tests for unproven criter
 vouch verify --write-tests           # ...and saves them as new files to review and run
 vouch verify --recheck               # after fixing findings: re-run only the reviewers that blocked last time
 vouch verify --run                   # also run the contract's checks and test the tests with deliberate bugs
+vouch run 142-refund-flow            # your agent builds it in its own worktree; Vouch verifies and sends findings back to fix
+vouch run status [id]                # what each run did, step by step (verify, run and the Stop hook all record runs)
 vouch rank 142-refund-flow try-a try-b try-c   # best of N: verify several attempts at one contract, rank them
 vouch refine 142-refund-flow         # tidies a contract in place after showing the diff; no model calls
 vouch refine --check                 # CI: exit 1 if refine would change anything (never writes)
@@ -229,7 +231,7 @@ It learns from four signals, recorded in `.vouch/signals.jsonl`:
 
 Approved conventions take effect once `learned.md` is merged into your base branch: a change can never add rules for its own review. `vouch learn` shows who recorded the evidence behind a proposal, and warns when one person supplied most of it.
 
-`vouch learn` writes `.vouch/profile.md` (the detected languages, frameworks, test layout and CI) and proposes changes to `.vouch/learned.md` (team conventions), showing the diff. Nothing takes effect until a person approves it. Without a terminal, the proposal is written to `learned.proposed.md` for review in a pull request. Approved conventions and the profile are added to every later prompt, each step getting only the conventions that apply to it. Commit `.vouch/`, except the gitignored `.cache/`, so the team and CI share what Vouch has learned.
+`vouch learn` writes `.vouch/profile.md` (the detected languages, frameworks, test layout and CI) and proposes changes to `.vouch/learned.md` (team conventions), showing the diff. Nothing takes effect until a person approves it. Without a terminal, the proposal is written to `learned.proposed.md` for review in a pull request. Approved conventions and the profile are added to every later prompt, each step getting only the conventions that apply to it. Commit `.vouch/`, except the gitignored `.cache/` and `runs/`, so the team and CI share what Vouch has learned.
 
 ## GitHub Action
 
@@ -314,6 +316,31 @@ When the agent finishes, the hook runs `vouch verify` on its change. If the chan
 - **Errors never trap the agent:** missing credentials or a network failure become a note, and the agent may stop.
 
 The hook calls a model. Inside Claude Code it needs the API backend (`ANTHROPIC_API_KEY`): Claude Code sets `CLAUDECODE=1` for hooks, and Vouch's Claude-plan backend won't start a nested Claude Code session. Cursor support follows Cursor's hooks format as documented at the time of writing (`followup_message` to continue the agent); it hasn't been tested in Cursor itself yet. Commit the files to share them with your team.
+
+## `vouch run`: one contract, one agent, start to merge decision
+
+`vouch run <contract>` drives the whole loop for you, one step after another:
+
+1. **contract**: checks the contract and the base branch.
+2. **worktree**: makes a git worktree on a new branch (`vouch/<contract>-<id>`) next to your repository, in `<repo>-runs/`, so the agent never touches your checkout. `--in-place` works in this checkout instead.
+3. **build**: hands the contract to your coding agent's own CLI, non-interactively, with the prompt on stdin.
+4. **verify**: `vouch verify --run` on the result.
+5. **fix**: if it isn't vouched for, the open findings go back to the agent, then a `--recheck`. Up to `maxFixRounds` (3) times, and it stops early if the agent changes nothing.
+6. **decision**: it stops at the merge decision and prints the packet. Vouch never commits, pushes or merges: you review the worktree and open the PR.
+
+Which agent runs comes from `run:` in `.vouch/policy.yml`, read from the target branch like the rest of the policy:
+
+```yaml
+run:
+  agent: claude-code   # claude-code (claude -p), codex (codex exec), or command
+  # command: ./scripts/agent.sh   # agent: command; the prompt is on stdin and in $VOUCH_PROMPT_FILE
+  timeoutSec: 1800     # per agent call
+  maxFixRounds: 3
+```
+
+Claude Code runs with `--permission-mode acceptEdits`: it can edit files, and anything else follows your own Claude Code permissions. For more control, point `agent: command` at your own script. Run `vouch run` from your own terminal or CI, not from inside Claude Code (it won't start a nested session). Ctrl+C stops the agent and records the run as stopped.
+
+Every run is a folder of plain files in `.vouch/runs/<id>/`: `run.json` (steps, status, verdict), `events.jsonl` (what happened, in order), each prompt and the agent's output, and every Proof Packet (`packet-1.json`, `packet-1.md`, …). `vouch verify` and the Stop hook record their runs there too, and `--recheck` and `vouch feedback` read the last packet from there. `vouch run status` lists the recent runs; `vouch run status <id>` (or `latest`) shows one step by step. The folder ignores itself in git. Hook sessions are forgotten after a week and plain verify runs after the newest 50; pipeline runs stay until you delete them (`git worktree remove <path>` removes the worktree).
 
 ## Lane checks
 
