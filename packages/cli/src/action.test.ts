@@ -129,14 +129,54 @@ describe("runAction", () => {
     expect(await runAction(env({ requireContract: true }), ctxFor(fakeModel()), fakeGitHub().impl)).toBe(2);
   });
 
-  it("fails, rather than passing, when the contract is ambiguous or missing (loophole 5)", async () => {
+  it("follows the merge policy when a PR names no contract, and still can't skip review by renaming (loophole 5)", async () => {
     const c = (id: string) => `---\nvouch: "0.1"\nid: ${id}\ntitle: T\nintent: I\nrisk: low\nscope:\n  allow: [src/**]\n  deny: []\nlimits: {}\ncriteria:\n  - id: AC1\n    text: x\n---\n`;
     write(root, ".vouch/intents/1-a.md", c("1-a"));
     write(root, ".vouch/intents/2-b.md", c("2-b"));
+    const HEAD = "abc1234";
+
+    // Shadow mode (the default): a docs or typo PR isn't blocked; the comment says how to name a contract.
     const gh = fakeGitHub();
-    expect(await runAction(env(), ctxFor(fakeModel()), gh.impl)).toBe(2);
-    expect(readFileSync(summary, "utf8")).toContain("Name the contract with the action's `contract` input");
+    expect(await runAction({ ...env(), headSha: HEAD }, ctxFor(fakeModel()), gh.impl)).toBe(0);
+    const posted = JSON.parse(gh.calls.at(-1)!.body!).body as string;
+    expect(posted).toContain("### Vouch: no Intent Contract for this PR\n\nNothing is blocked (shadow mode).");
+    expect(posted).toContain("put its id (or issue number) in the branch name");
+    expect(posted).toContain("- 1-a  (.vouch/intents/1-a.md)");
+    expect(posted).not.toContain("vouch-outcome"); // nothing to re-check on review
+
+    // Still errors: a named contract that doesn't exist, and require-contract.
     expect(await runAction(env({ contract: "9-missing" }), ctxFor(fakeModel()), fakeGitHub().impl)).toBe(2);
+    expect(await runAction(env({ requireContract: true }), ctxFor(fakeModel()), fakeGitHub().impl)).toBe(2);
+
+    // Live mode: it needs a person, like any change Vouch can't vouch for.
+    git(root, "stash", "push", "-u", "-q", "-m", "loophole5");
+    git(root, "checkout", "-q", "main");
+    write(root, ".vouch/policy.yml", "policy: 1\nmode: live\n");
+    git(root, "add", ".vouch/policy.yml");
+    git(root, "commit", "-q", "-m", "live");
+    git(root, "push", "-q", "origin", "main");
+    git(root, "checkout", "-q", "pr");
+    git(root, "merge", "-q", "main");
+    git(root, "stash", "pop", "-q");
+    const routed = (approved: boolean) => {
+      const calls: { method: string; url: string; body?: string }[] = [];
+      const impl = (async (url: string, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        calls.push({ method, url, ...(init?.body ? { body: String(init.body) } : {}) });
+        if (method !== "GET") return new Response(JSON.stringify({ id: 1 }));
+        if (url.includes("/reviews") && approved) {
+          return new Response(JSON.stringify([{ state: "APPROVED", commit_id: HEAD, author_association: "MEMBER", user: { login: "maya", type: "User" } }]));
+        }
+        return new Response("[]");
+      }) as typeof fetch;
+      return { impl, calls };
+    };
+    const blocked = routed(false);
+    expect(await runAction({ ...env(), headSha: HEAD }, ctxFor(fakeModel()), blocked.impl)).toBe(1);
+    const body = JSON.parse(blocked.calls.filter((x) => x.method === "POST").at(-1)!.body!).body as string;
+    expect(body.split("\n")[1]).toBe(`<!-- vouch-outcome {"decision":"needs-you","mode":"live","headSha":"${HEAD}"} -->`); // so an approval clears it on the review event
+    expect(body).toContain("### 🔴 Needs you: no Intent Contract for this PR");
+    expect(await runAction({ ...env(), headSha: HEAD }, ctxFor(fakeModel()), routed(true).impl)).toBe(0);
   });
 
   it("picks the contract named in the PR's head branch, though CI checks out a detached commit", async () => {
