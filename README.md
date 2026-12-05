@@ -211,7 +211,7 @@ Run `vouch init --action` in your project (or copy [examples/workflows/vouch.yml
 2. Posts the Proof Packet as a PR comment. Re-runs update that comment instead of adding new ones. It also writes the packet to the job summary.
 3. Sets the check by the [merge policy](#merge-policy-when-may-an-agents-pr-merge-on-its-own): in shadow mode (the default) the check always passes and the comment says what Vouch would decide; in live mode it fails *needs-you* until a member approves. The `fail-on` input only applies when there's no policy decision. Locally, `vouch verify --fail-on` still gates on the verdict.
 
-A PR in a repository with no contracts gets a short note and passes, unless `require-contract: "true"`. An ambiguous contract (several, none named) fails. Other inputs:
+A PR in a repository with no contracts gets a short note and passes, unless `require-contract: "true"`. A PR that names no contract in a repository that has several (a docs or typo fix, say) follows the merge policy: in shadow mode it passes, and the comment lists the contracts and how to name one in the branch; in live mode it needs a person's approval, so renaming a branch never skips review. A contract named in the `contract` input that doesn't exist fails. Other inputs:
 - `new-contract: review` (default): a contract that only exists in the PR raises the verdict to *attention* until it's reviewed and merged.
 - `test-results`: JUnit XML from an earlier test step, so failing tests count against the change.
 - `max-diff-kb`: skip huge PRs.

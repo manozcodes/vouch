@@ -7,6 +7,7 @@ import { appendEvents, GO_LIVE_BRANCH, renderStats, updateLedger } from "./ledge
 import { laneSignals, openPrs } from "./lanes.ts";
 import { pickContract } from "./commands.ts";
 import { LocalRepo } from "./repo.ts";
+import { trustedConfig } from "./trusted.ts";
 import type { Ctx } from "./context.ts";
 
 /** Hidden marker so re-runs update one comment instead of piling up new ones. */
@@ -314,11 +315,35 @@ export async function runAction(env: ActionEnv, makeCtx: (llm: Ctx["llm"]) => Ct
     }
   } catch (e) {
     const msg = (e as Error).message;
-    // Only a repository with no contracts at all passes quietly (so adopting Vouch doesn't block
-    // unrelated PRs). An ambiguous or missing *named* contract fails: otherwise renaming the branch
-    // or adding a second contract would skip the gate.
+    // A repository with no contracts at all passes quietly, so adopting Vouch doesn't block
+    // unrelated PRs. A PR that names no contract in a repository that has several (a docs fix,
+    // a typo) follows the merge policy: in shadow mode it passes with a note; in live mode it
+    // needs a person, so renaming a branch can never skip review. A contract named in the
+    // `contract` input that doesn't exist is a setup mistake and fails.
     const noContract = /No contracts in/.test(msg);
-    if (noContract && !env.inputs.requireContract) {
+    const unnamed = /Several contracts/.test(msg) && !env.inputs.contract;
+    if (unnamed && !env.inputs.requireContract) {
+      const mode = policyModeOf(env);
+      const ids = msg.split("\n").slice(1).map((l) => l.trim()).filter(Boolean);
+      const how = `To check this PR against one, put its id (or issue number) in the branch name, or name it with the action's \`contract\` input. Contracts here:\n${ids.map((l) => `- ${l}`).join("\n")}`;
+      if (mode === "shadow") {
+        log("::notice title=Vouch::No Intent Contract named for this PR; shadow mode, so nothing is blocked.");
+        markdown = `### Vouch: no Intent Contract for this PR\n\nNothing is blocked (shadow mode). A small change such as a docs or typo fix needs nothing more.\n\n${how}`;
+        code = 0;
+      } else {
+        // Live: treat it like any other change that needs a person.
+        if (env.headSha) record = { decision: "needs-you", mode: "live", headSha: env.headSha };
+        const who = env.pr && env.headSha && env.token ? await approvedAt(env, env.pr, env.headSha, fetchImpl).catch(() => undefined) : undefined;
+        markdown = `### 🔴 Needs you: no Intent Contract for this PR\n\nThe merge policy is live, so a change Vouch can't check against a contract needs a person's approval.${who ? ` ${who} approved this commit.` : ""}\n\n${how}`;
+        if (who) {
+          log(`No contract named, and ${who} approved this commit.`);
+          code = 0;
+        } else {
+          log("::error title=Vouch::No Intent Contract named for this PR. Approve the PR to clear this check, or name a contract.");
+          code = 1;
+        }
+      }
+    } else if (noContract && !env.inputs.requireContract) {
       log(`::notice title=Vouch::${msg.split("\n")[0]}`);
       markdown = `### Vouch: no Intent Contract for this PR\n\n${msg}\n\nAdd one with \`vouch new\` (it goes in \`.vouch/intents/\`), or name it with the action's \`contract\` input.`;
       code = 0;
@@ -469,5 +494,14 @@ async function laneCheck(env: ActionEnv, fetchImpl: typeof fetch, log: (t: strin
   } catch (e) {
     log(`::warning title=Vouch lanes::couldn't compare with other open PRs: ${(e as Error).message.split("\n")[0]}`);
     return [];
+  }
+}
+
+/** The merge policy's mode on the target branch. A policy that can't be read counts as live: be strict. */
+function policyModeOf(env: ActionEnv): PolicyMode {
+  try {
+    return trustedConfig(new LocalRepo(env.workspace), env.baseRef ? `origin/${env.baseRef}` : undefined).policy().policy.mode;
+  } catch {
+    return "live";
   }
 }
