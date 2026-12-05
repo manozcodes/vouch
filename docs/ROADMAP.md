@@ -30,7 +30,7 @@ Decided December 2026. Items 8–17 are planned in detail after launch, once the
 | Release | Items |
 |---|---|
 | **v0.3** (done) | `.vouch/policy.yml`, the three outcomes, shadow mode, the `vouch-ledger` branch (monthly JSONL, `ledger: 1`, records which agent and model wrote the PR), a 30-second packet that updates in place. Vouch starts checking its own PRs. |
-| **v0.4** | Cost budgets: over budget means a cheap triage pass, "not fully verified", and never Auto. Stop hook and Agent Skill for Claude Code and Cursor: blocks with findings for at most 3 rounds, runs only when the diff changed, and nudges once without blocking when there's no contract. |
+| **v0.4** (done) | Cost budgets: over budget means a cheap triage pass, "not fully verified", and never Auto. Stop hook and Agent Skill for Claude Code and Cursor: blocks with findings for at most 3 rounds, runs only when the diff changed, and nudges once without blocking when there's no contract. |
 | **v0.5** | Test-strength check: changed lines only, at most 20 broken versions, 5 minutes; a test that still passes against broken code proves nothing. Named `verify:` checks in `policy.yml`, run in CI or locally with `--run`. |
 | **v0.6** | `docs/accuracy.md` with a reproducible backtest, `@vouchdev/*` published on npm, the [going-public checklist](GOING-PUBLIC.md). **Launch.** |
 

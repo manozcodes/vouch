@@ -101,6 +101,7 @@ vouch feedback R2 dismiss "why"      # tell Vouch a finding was wrong (or confir
 vouch learn                          # refresh the repo profile and propose team conventions
 vouch ledger                         # how the merge policy's decisions turned out (from the vouch-ledger branch)
 vouch mcp                            # run as an MCP server for coding agents (see below)
+vouch hook install                   # make Claude Code's and Cursor's Stop hook run Vouch, and add the Vouch skill
 ```
 
 `vouch refine` is rule-based and deterministic: running it twice changes nothing the second time, so `--check` right after `--yes` passes. It fixes whitespace, capitalisation and final punctuation, globs like `src/` (which match nothing) to `src/**`, and duplicate globs. It also raises `low` risk to `medium` when the scope reaches auth, payments, billing, migrations, security or secrets. Things that need judgement are printed as notes and never rewritten: vague words such as "properly" or "should work", repeated criteria, over-long criteria, missing scope, and globs that are both allowed and denied. Formatting-only differences don't count as changes, so hand-written files are left alone unless something real changes. If they do change, the note warns that YAML comments will be dropped.
@@ -251,6 +252,24 @@ The model defaults to `claude-opus-5-5` at `high` effort. Override it with `--mo
 - **When a revert says why, the PR's own packet usually named that cause before merge.** 9 of the 24 reverts gave a concrete technical reason. The PR's own packet named it in 4 and partly in 3 (61%), while another PR's packet from the same repo named none (0%), so AUC 0.89 (0.72–1.00). Both misses were build breaks the diff alone can't show. One was a merge duplicate, which Vouch now detects deterministically.
 
 `pnpm backtest causes` runs the second test: a blind judge per packet, plus a control packet from the same repo.
+
+## Stop hook: the agent can't say "done" until Vouch agrees
+
+`vouch hook install` (both agents) or `vouch hook install --agent claude-code|cursor` wires Vouch into the coding agent's Stop hook and adds guidance for the agent:
+
+| Agent | What it adds |
+|---|---|
+| Claude Code | a `Stop` hook in `.claude/settings.json` (your other settings and hooks are kept) and the skill `.claude/skills/vouch/SKILL.md` |
+| Cursor | a `stop` hook in `.cursor/hooks.json` and the rule `.cursor/rules/vouch.mdc` |
+
+When the agent finishes, the hook runs `vouch verify` on its change. If the change isn't vouched for, the agent gets the open findings as its next task (unproven criteria, files outside scope, blocking review findings) and keeps working. The rules:
+
+- **At most 3 rounds** per session, then the agent may stop and the hook says what's unresolved. Later rounds use `--recheck`.
+- **Only when the diff changed** since the last check: an unchanged change is never checked (or billed) twice.
+- **No contract:** one nudge per session, never a block. Several contracts and none named in the branch: it says to put the id in the branch name.
+- **Errors never trap the agent:** missing credentials or a network failure become a note, and the agent may stop.
+
+The hook calls a model. Inside Claude Code it needs the API backend (`ANTHROPIC_API_KEY`): Claude Code sets `CLAUDECODE=1` for hooks, and Vouch's Claude-plan backend won't start a nested Claude Code session. Cursor support follows Cursor's hooks format as documented at the time of writing (`followup_message` to continue the agent); it hasn't been tested in Cursor itself yet. Commit the files to share them with your team.
 
 ## Lane checks
 
