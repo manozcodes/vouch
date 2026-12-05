@@ -47,7 +47,7 @@ git push --force --tags
 ```
 
 - [ ] Tell collaborators to delete their clone and clone again. Pulling into an old clone brings the old history back.
-- [ ] Check the files that are about to become public:
+- [x] Check the files that are about to become public:
   - `README.md` publishes the backtest findings. That's intended, and they're honest, including the failed replication.
   - `backtest-data/` is gitignored and was never committed.
   - `.vouch/` holds Vouch's own contracts and profile, which are fine to publish.
@@ -91,7 +91,7 @@ EOF
 
 ## 6. Invite people in
 
-- [ ] Open 5–10 real `good first issue`s so newcomers have somewhere to start. Candidates from known gaps:
+- [x] Open 5–10 real `good first issue`s so newcomers have somewhere to start. Candidates from known gaps:
   - ecosystem packs for Scala, C/C++, Haskell, Zig, Lua, Clojure;
   - Windows support in CI (`git diff --no-index /dev/null` and path handling are untested there);
   - `/vouch confirm|dismiss` replies on PR comments, recorded as feedback by the Action;
@@ -99,7 +99,7 @@ EOF
   - an HTTP (remote) mode for `vouch mcp`, and listing it in MCP registries.
 - [x] Add a short demo (GIF or asciinema) of `vouch new` → `vouch verify` to the top of the README.
 - [x] Write up the backtest results as the launch post: what worked (packets named the real cause of 61% of reverts that stated one, against 0% for a control), and what didn't (no revert prediction). Link it from the README.
-- [ ] List the Action on the GitHub Marketplace, and tag Action releases (`v1`) so users can pin one.
+- [x] List the Action on the GitHub Marketplace, and tag Action releases (`v1`) so users can pin one. Listed as [Vouch for AI Code](https://github.com/marketplace/actions/vouch-for-ai-code).
 
 ## 7. Publish to npm
 
