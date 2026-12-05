@@ -269,6 +269,17 @@ describe("vouch verify on its own", () => {
   });
 });
 
+describe("vouch verify where records can't be written", () => {
+  it("still verifies (a read-only checkout in CI)", async () => {
+    write("src/refund.js", "module.exports = (n) => n;\n");
+    write(".vouch/runs", "not a folder"); // so nothing can be written under it
+    const out: string[] = [];
+    const ctx: Ctx = { cwd: root, llm: { client: model("proven").client }, out: (t) => out.push(t), log: () => {}, ask: null };
+    expect(await main(["verify", "--json", "--fail-on", "never"], () => ctx)).toBe(0);
+    expect(JSON.parse(out[0]!).verdict).toBe("pass");
+  });
+});
+
 describe("agent adapters", () => {
   /** Stand-ins for the real CLIs on PATH: they record how they were called and make a change. */
   function fakeCli(name: string): string {

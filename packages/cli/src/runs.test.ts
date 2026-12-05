@@ -118,6 +118,8 @@ describe("vouch run status", () => {
     expect((await cli("run", "status")).out).toContain(run.id);
     expect((await cli("run", "status", "latest")).out).toContain(`Run ${run.id} (verify) · done`);
     expect(JSON.parse((await cli("run", "status", run.id, "--json")).out).id).toBe(run.id);
+    expect((await cli("run", "status", run.id.slice(0, 12))).out).toContain(`Run ${run.id}`);
+    expect(JSON.parse((await cli("run", "status", "--json")).out).map((r: { id: string }) => r.id)).toEqual([run.id]);
     const missing = await cli("run", "status", "nope");
     expect(missing.code).toBe(2);
     expect(missing.log).toMatch(/No run "nope"/);

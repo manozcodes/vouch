@@ -469,7 +469,8 @@ export async function verify(
     ctx.log(`  note: this change edits .vouch/policy.yml; the policy from ${base} applies until it merges`);
   }
   const own = !opts.record;
-  const record = opts.record ?? Run.start(repo.root, { kind: "verify", contract: contract.id });
+  // A plain verify never fails because its record couldn't be written; recheck then just runs in full.
+  const record = opts.record ?? Run.start(repo.root, { kind: "verify", contract: contract.id, bestEffort: true });
   const branch = opts.branch ?? repo.branch();
   if (own) record.update({ base, ...(branch ? { branch } : {}) });
   try {
@@ -524,7 +525,11 @@ export async function verify(
   } finally {
     if (own) {
       if (record.record.status === "running") record.finish("done");
-      pruneRuns(repo.root);
+      try {
+        pruneRuns(repo.root);
+      } catch {
+        // a read-only checkout: nothing to tidy
+      }
     }
   }
 }

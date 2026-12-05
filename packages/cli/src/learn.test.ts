@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -84,6 +84,17 @@ describe("feedback on findings", () => {
     expect(typeof signals()[0].by).toBe("string"); // who recorded it
     expect((await run(["feedback", "R9", "confirm"], model().client)).code).toBe(2);
     expect(read(".vouch/runs/.gitignore")).toContain("*"); // run records ignore themselves; no tracked file changes
+  });
+
+  it("still finds a packet written before run records existed (.vouch/.cache/packets)", async () => {
+    expect((await run(["verify"], model(verdict).client)).code).toBe(0);
+    const [latest] = readdirSync(join(root, ".vouch/runs")).filter((d) => !d.startsWith("."));
+    mkdirSync(join(root, ".vouch/.cache/packets"), { recursive: true });
+    writeFileSync(join(root, ".vouch/.cache/packets/7-refunds.json"), read(`.vouch/runs/${latest}/packet.json`));
+    rmSync(join(root, ".vouch/runs"), { recursive: true });
+    const r = await run(["feedback", "R2", "confirm", "--contract", "7-refunds"], model().client);
+    expect(r.code).toBe(0);
+    expect(signals()).toEqual([expect.objectContaining({ type: "feedback", finding: "R2", verdict: "confirm" })]);
   });
 });
 

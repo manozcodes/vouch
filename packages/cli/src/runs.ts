@@ -84,7 +84,17 @@ export class Run {
     readonly root: string,
     readonly record: RunRecord,
     private readonly now: () => Date,
+    /** Never fail the work because the record couldn't be written (a read-only checkout in CI). */
+    private readonly bestEffort = false,
   ) {}
+
+  private write(work: () => void): void {
+    try {
+      work();
+    } catch (e) {
+      if (!this.bestEffort) throw e;
+    }
+  }
 
   get id(): string {
     return this.record.id;
@@ -95,7 +105,7 @@ export class Run {
   }
 
   /** Start a new record (or, for a fixed id like a hook session's, reopen it). */
-  static start(root: string, init: { kind: RunKind; id?: string; contract?: string; now?: () => Date }): Run {
+  static start(root: string, init: { kind: RunKind; id?: string; contract?: string; now?: () => Date; bestEffort?: boolean }): Run {
     const now = init.now ?? (() => new Date());
     if (init.id) {
       const existing = Run.open(root, init.id, now);
@@ -116,6 +126,7 @@ export class Run {
         steps: [],
       },
       now,
+      init.bestEffort,
     );
     run.save();
     run.event("start", { kind: init.kind, ...(init.contract ? { contract: init.contract } : {}) });
@@ -134,22 +145,28 @@ export class Run {
   }
 
   save(): void {
-    ensureRunsDir(this.root);
-    mkdirSync(this.dir, { recursive: true });
     this.record.updatedAt = this.now().toISOString();
-    writeFileSync(join(this.dir, "run.json"), `${JSON.stringify(this.record, null, 2)}\n`);
+    this.write(() => {
+      ensureRunsDir(this.root);
+      mkdirSync(this.dir, { recursive: true });
+      writeFileSync(join(this.dir, "run.json"), `${JSON.stringify(this.record, null, 2)}\n`);
+    });
   }
 
   event(type: string, data: Record<string, unknown> = {}): void {
-    mkdirSync(this.dir, { recursive: true });
-    appendFileSync(join(this.dir, "events.jsonl"), `${JSON.stringify({ at: this.now().toISOString(), type, ...data })}\n`);
+    this.write(() => {
+      mkdirSync(this.dir, { recursive: true });
+      appendFileSync(join(this.dir, "events.jsonl"), `${JSON.stringify({ at: this.now().toISOString(), type, ...data })}\n`);
+    });
   }
 
   /** A file in the run's folder (agent output, a prompt, a rendered packet). */
   file(name: string, text?: string): string {
-    mkdirSync(this.dir, { recursive: true });
     const p = join(this.dir, name);
-    if (text !== undefined) writeFileSync(p, text);
+    this.write(() => {
+      mkdirSync(this.dir, { recursive: true });
+      if (text !== undefined) writeFileSync(p, text);
+    });
     return p;
   }
 
