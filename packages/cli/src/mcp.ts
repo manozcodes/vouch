@@ -265,7 +265,7 @@ export function createVouchServer(opts: VouchServerOptions): McpServer {
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     async ({ repo }) => {
-      const { checks, ready, backend } = diagnose(realProbe(where(repo)));
+      const { checks, ready, backend } = diagnose(realProbe(where(repo)), opts.llm.backend);
       const lines = checks.map((c) => `${c.level === "ok" ? "✓" : c.level === "fail" ? "✗" : c.level === "warn" ? "!" : "·"} ${c.label}: ${c.detail}${c.fix && c.level !== "ok" ? ` → ${c.fix}` : ""}`);
       return text(`${lines.join("\n")}\n\n${ready ? `Ready (backend: ${backend}).` : "Not ready: fix the ✗ items."}`);
     },

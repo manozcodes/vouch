@@ -34,6 +34,7 @@ import { cacheDraft, cachedPacket, cachePacket, readGuidance, recordWrittenTests
 import { trustedConfig } from "./trusted.ts";
 import { fetchIssue, slugify, type Request } from "./issue.ts";
 import { INTENTS_DIR, LocalRepo, VOUCH_DIR } from "./repo.ts";
+import { closest } from "./typos.ts";
 
 const VOUCH_README = `# .vouch
 
@@ -484,7 +485,7 @@ export function pickContract(repo: LocalRepo, ref?: string, branchName?: string)
       return abs.startsWith(repo.root + "/") && existsSync(abs);
     };
     const found = candidates.find(inside);
-    if (!found) throw new Error(`No contract "${ref}" (looked in ${INTENTS_DIR}/)`);
+    if (!found) throw new Error(missingContract(ref, all));
     path = relative(repo.root, resolve(repo.root, found));
   } else if (all.length === 1) {
     path = all[0];
@@ -493,17 +494,30 @@ export function pickContract(repo: LocalRepo, ref?: string, branchName?: string)
   } else {
     const branch = branchName ?? repo.branch() ?? "";
     const named = all.filter((p) => {
-      const id = p.split("/").pop()!.replace(/\.md$/, "");
+      const id = contractId(p);
       const num = /^(\d+)-/.exec(id)?.[1];
       return branch.includes(id) || (num !== undefined && new RegExp(`(^|\\D)${num}(\\D|$)`).test(branch));
     });
     if (named.length !== 1) {
-      throw new Error(`Several contracts; name one: vouch verify <id>\n${all.map((p) => `  ${p}`).join("\n")}`);
+      throw new Error(`Several contracts; name one: vouch verify <id>\n${all.map((p) => `  ${contractId(p)}  (${p})`).join("\n")}`);
     }
     path = named[0];
   }
   const abs = isAbsolute(path!) ? path! : repo.path(path!);
   return { contract: parseContract(readFileSync(abs, "utf8")), path: path! };
+}
+
+/** A contract's id: its file name in .vouch/intents without `.md`. */
+export const contractId = (path: string) => path.split("/").pop()!.replace(/\.md$/, "");
+
+/** Why `ref` named no contract: the likely intended id, else the ids there are. */
+function missingContract(ref: string, all: string[]): string {
+  const head = `No contract "${ref}" (looked in ${INTENTS_DIR}/)`;
+  if (!all.length) return `${head}. Create one with: vouch new`;
+  const ids = all.map(contractId);
+  const guess = closest(contractId(ref), ids);
+  if (guess) return `${head}. Did you mean "${guess}"?`;
+  return `${head}. Contracts here: ${ids.join(", ")}`;
 }
 
 /** `vouch check`: validate contract files without any model calls. Returns the number of invalid files. */
