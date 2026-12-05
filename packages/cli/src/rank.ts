@@ -117,6 +117,7 @@ export async function rank(ctx: Ctx, opts: RankOptions): Promise<Ranked[]> {
           policy,
           reviewers: plan.roles,
           council: plan.council,
+          budget: policy.policy.budget,
           checks: { depth: plan.depth, reason: plan.reason },
         },
         ctx.llm,

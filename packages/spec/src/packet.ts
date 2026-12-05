@@ -132,6 +132,10 @@ export const ProofPacket = z.object({
       shared: z.array(z.object({ file: z.string(), lanes: z.array(z.string()) })),
     })
     .optional(),
+  /** The cost guard: the run's estimate, the limit, and whether it fell back to a triage check. */
+  budget: z
+    .object({ estimatedTokens: z.number().int().nonnegative(), maxTokens: z.number().int().positive(), overBudget: z.boolean(), triageModel: z.string().optional() })
+    .optional(),
   /** How much checking this change got, and why (see reviewersFor). */
   checks: z.object({ depth: RiskTier, roles: z.array(ReviewerRole), reason: z.string() }).optional(),
   /** What the specialist reviewers found, one entry per reviewer that ran. */

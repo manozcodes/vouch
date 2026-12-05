@@ -83,6 +83,12 @@ verification:
     seats: 3
     models: []     # cycled across seats; empty = the default model for each
 
+# Cost guard for one run. Over maxTokens (estimated before any model call), only a cheap triage
+# check runs with triageModel, and the change needs a person: it isn't fully verified.
+budget:
+  maxTokens: 300000
+  triageModel: claude-haiku-5-5
+
 needsPerson:
   paths: []        # extra globs, e.g. ["src/pricing/**"]
   blastRadius: 10  # changed code used by more than this many other files needs a person
@@ -425,11 +431,14 @@ export async function verify(
   const head = repo.head();
   const { packet, usage } = await withProgress(ctx, "Verifying", () =>
     verifyChange(
-      { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests, impact, manifests, guidance: readGuidance(repo, "verification", trusted), contractCheck: check, newContractNeedsReview: opts.newContractNeedsReview ?? false, policy, vouchFiles, reviewers: plan.roles, council: plan.council, reuse, checks: { depth: plan.depth, reason: plan.reason }, ...(testRun ? { testRun } : {}) },
+      { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests, impact, manifests, guidance: readGuidance(repo, "verification", trusted), contractCheck: check, newContractNeedsReview: opts.newContractNeedsReview ?? false, policy, vouchFiles, reviewers: plan.roles, council: plan.council, reuse, budget: policy.policy.budget, checks: { depth: plan.depth, reason: plan.reason }, ...(testRun ? { testRun } : {}) },
       ctx.llm,
     ),
   );
   ctx.log(costLine(usage, packet.verifier.model, resolveBackend(ctx.llm)));
+  if (packet.budget?.overBudget) {
+    ctx.log(`  budget: estimated ${Math.round(packet.budget.estimatedTokens / 1000)}k tokens, over the ${Math.round(packet.budget.maxTokens / 1000)}k limit; ran a triage check only (not fully verified)`);
+  }
   const total = { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens };
 
   if ((opts.suggestTests || opts.writeTests) && packet.criteria.some((c) => c.status !== "proven")) {

@@ -82,6 +82,19 @@ export const MergePolicy = z
       })
       .strict()
       .prefault({}),
+    /**
+     * Cost guard for one verification run. Vouch estimates the run's tokens (input and output, all
+     * calls) before calling any model. Over the limit, it runs one cheap triage check with
+     * `triageModel` instead of the full checks, and the result needs a person: it isn't fully
+     * verified. Raise the limit for big changes you want checked in full.
+     */
+    budget: z
+      .object({
+        maxTokens: z.number().int().positive().default(300_000),
+        triageModel: z.string().min(1).default("claude-haiku-5-5"),
+      })
+      .strict()
+      .prefault({}),
     /** Turning off a built-in rule is visible in every packet, with its reason. */
     override: z
       .array(z.object({ rule: RuleName, reason: z.string().trim().min(10, "say why in a sentence (at least 10 characters)") }))
@@ -160,6 +173,8 @@ export interface OutcomeInput {
   testRun?: { failed: number };
   /** Specialist reviews carried over from an earlier run (--recheck). Auto needs a full run. */
   reusedReviews?: string[];
+  /** The run was over the cost budget, so only a cheap triage check ran. */
+  overBudget?: { estimatedTokens: number; maxTokens: number };
   policy: MergePolicy;
   source: OutcomeResult["source"];
 }
@@ -179,6 +194,11 @@ export function decideOutcome(input: OutcomeInput): OutcomeResult {
   if (input.contractStatus === "new") needs.push("the contract is new in this change, so nobody has approved it yet");
   if (input.contractStatus === "changed") needs.push("this change edits its own contract");
   if (input.contractReview === "always") needs.push("the contract asks for a person to review every change");
+  if (input.overBudget) {
+    needs.push(
+      `over the cost budget (about ${Math.round(input.overBudget.estimatedTokens / 1000)}k tokens estimated, limit ${Math.round(input.overBudget.maxTokens / 1000)}k): only a cheap triage check ran, so this isn't fully verified`,
+    );
+  }
 
   for (const [rule, globs] of Object.entries(RULE_PATHS) as [RuleName, string[]][]) {
     if (!on(rule)) continue;
@@ -212,4 +232,15 @@ export function decideOutcome(input: OutcomeInput): OutcomeResult {
 
 function list(items: string[]): string {
   return items.length > 3 ? `${items.slice(0, 3).join(", ")} and ${items.length - 3} more` : items.join(", ");
+}
+
+/**
+ * A rough estimate of one verification run's tokens, made before any model call: each call reads
+ * the whole prompt (about 3.5 characters per token) plus its instructions, and writes an answer.
+ * Deliberately on the high side, so a budget is never silently exceeded.
+ */
+export function estimateRunTokens(input: { promptChars: number; calls: number }): number {
+  const perCallIn = Math.ceil(input.promptChars / 3.5) + 1_500;
+  const perCallOut = 2_500;
+  return input.calls * (perCallIn + perCallOut);
 }

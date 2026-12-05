@@ -188,4 +188,55 @@ describe("specialist reviewers", () => {
     expect(packet.risk.reasons).not.toContain(texts[8]); // the note isn't a risk reason
     expect(packet.risk.reasons.filter((r) => r.startsWith("seat "))).toHaveLength(8);
   });
+
+  it("over the cost budget, run only a triage check on the cheaper model, and never auto", async () => {
+    const all = ["security", "side-effects", "test-strength"] as const;
+    // Under budget: the full team, on the default model.
+    const ok = fake(verifier(), { findings: [] }, ...[1, 2, 3].map(() => ({ tier: "low", reasons: [], blastRadius: [] })), strength);
+    const full = await verifyChange(
+      { contract, diff: DIFF, subject: { repo: "acme/shop" }, reviewers: [...all], council: { seats: 3, models: [] }, budget: { maxTokens: 1_000_000, triageModel: "claude-haiku-5-5" } },
+      { client: ok.client },
+    );
+    expect(ok.calls).toHaveLength(6);
+    expect(full.packet.budget).toMatchObject({ overBudget: false, maxTokens: 1_000_000 });
+    expect(full.packet.budget!.estimatedTokens).toBeGreaterThan(6 * 4_000); // six calls estimated
+
+    // Over budget: one call, on the triage model; no specialists; needs a person.
+    const tight = fake(verifier());
+    const { packet } = await verifyChange(
+      {
+        contract,
+        diff: DIFF,
+        subject: { repo: "acme/shop" },
+        reviewers: [...all],
+        council: { seats: 3, models: [] },
+        budget: { maxTokens: 5_000, triageModel: "claude-haiku-5-5" },
+        testRun: { passed: 1, failed: 0, skipped: 0, failing: [], skippedNames: [], cases: [] },
+        policy: { policy: DEFAULT_POLICY, source: "defaults" },
+      },
+      { client: tight.client },
+    );
+    expect(tight.calls.map((c) => c.model)).toEqual(["claude-haiku-5-5"]);
+    expect(packet.reviews).toBeUndefined();
+    expect(packet.budget).toMatchObject({ overBudget: true, maxTokens: 5_000, triageModel: "claude-haiku-5-5" });
+    expect(packet.outcome!.decision).toBe("needs-you");
+    expect(packet.outcome!.reasons.join(" ")).toMatch(/over the cost budget \(about \d+k tokens estimated, limit 5k\)/);
+    expect(renderPacketMarkdown(packet, contract)).toContain("**⚠ Not fully verified: over the cost budget.**");
+  });
+
+  it("count reused reviews as free when estimating a recheck", async () => {
+    const previous = [{ role: "side-effects" as const, model: "m", tier: "low" as const, findings: [] }];
+    const a = fake(verifier(), { findings: [] });
+    const { packet } = await verifyChange(
+      { contract, diff: DIFF, subject: { repo: "acme/shop" }, reviewers: ["security", "side-effects"], council: { seats: 3, models: [] }, reuse: previous, budget: { maxTokens: 1_000_000, triageModel: "h" } },
+      { client: a.client },
+    );
+    const b = fake(verifier(), { findings: [] }, ...[1, 2, 3].map(() => ({ tier: "low", reasons: [], blastRadius: [] })));
+    const fullRun = await verifyChange(
+      { contract, diff: DIFF, subject: { repo: "acme/shop" }, reviewers: ["security", "side-effects"], council: { seats: 3, models: [] }, budget: { maxTokens: 1_000_000, triageModel: "h" } },
+      { client: b.client },
+    );
+    // 2 calls (verifier + security) against 5 (verifier + security + 3 seats).
+    expect(fullRun.packet.budget!.estimatedTokens / packet.budget!.estimatedTokens).toBeCloseTo(5 / 2, 0);
+  });
 });
