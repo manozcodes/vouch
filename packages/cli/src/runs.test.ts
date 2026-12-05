@@ -112,7 +112,12 @@ describe("vouch run status", () => {
   };
 
   it("lists runs, shows one, and prints JSON", async () => {
-    expect((await cli("run", "status")).out).toMatch(/No runs yet/);
+    expect((await cli("run", "status")).out).toMatch(/No runs yet\. Start one with: vouch run <contract>/);
+    // "latest" before any run: the same answer, not an error.
+    const none = await cli("run", "status", "latest");
+    expect(none.code).toBe(0);
+    expect(none.out).toMatch(/No runs yet/);
+    expect((await cli("run", "status", "latest", "--json")).out).toBe("null");
     const run = Run.start(root, { kind: "verify", contract: "7-refunds", now: clock });
     run.finish("done");
     expect((await cli("run", "status")).out).toContain(run.id);

@@ -301,7 +301,10 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
       case "run": {
         if (rest[0] === "status") {
           const root = new LocalRepo(ctx.cwd).root;
-          if (rest[1]) {
+          // "latest" with nothing recorded yet is an answer, not an error.
+          if (rest[1] === "latest" && !listRuns(root).length) {
+            ctx.out(values.json ? "null" : renderRunList([]));
+          } else if (rest[1]) {
             const r = findRun(root, rest[1]);
             ctx.out(values.json ? JSON.stringify(r, null, 2) : renderRun(root, r));
           } else {

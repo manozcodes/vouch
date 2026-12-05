@@ -249,7 +249,7 @@ export function listRuns(root: string): RunRecord[] {
 export function findRun(root: string, ref: string): RunRecord {
   const all = listRuns(root);
   if (ref === "latest") {
-    if (!all[0]) throw new Error("No runs yet. They're recorded by vouch verify, vouch run and the Stop hook.");
+    if (!all[0]) throw new Error("No runs yet. Start one with: vouch run <contract> (vouch verify and the Stop hook record runs too).");
     return all[0];
   }
   const hits = all.filter((r) => r.id === ref || r.id.startsWith(ref));
@@ -317,7 +317,7 @@ function took(step: RunStep): string {
 
 /** The newest runs, one line each. */
 export function renderRunList(runs: RunRecord[], now = new Date(), limit = 15): string {
-  if (!runs.length) return "No runs yet. They're recorded by vouch verify, vouch run and the Stop hook.";
+  if (!runs.length) return "No runs yet. Start one with: vouch run <contract> (vouch verify and the Stop hook record runs too).";
   const rows = runs.slice(0, limit).map((r) => {
     const result = [r.verdict, r.outcome].filter(Boolean).join(" → ");
     return `${ICON[r.status] ?? "?"} ${r.id.padEnd(22)} ${r.kind.padEnd(8)} ${(r.contract ?? "").padEnd(24)} ${r.status.padEnd(7)} ${result.padEnd(20)} ${ago(r.updatedAt, now)}`;
