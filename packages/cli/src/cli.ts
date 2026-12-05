@@ -25,7 +25,7 @@ Usage:
   vouch verify [contract]            verify this branch's change against its contract
             [--base main] [--json] [--out packet.json] [--fail-on fail|attention|never]
             [--test-context-kb 24] [--suggest-tests] [--write-tests] [--test-results junit.xml|dir]
-            [--max-diff-kb 300] [--recheck]
+            [--max-diff-kb 300] [--recheck] [--run]
   vouch refine [contract]            tidy a contract in place, after showing the diff (no model calls)
             [--yes] [--check]
   vouch check [files...]             validate contract files (no model calls)
@@ -73,6 +73,7 @@ const OPTIONS = {
   "max-diff-kb": { type: "string" },
   "write-tests": { type: "boolean", default: false },
   recheck: { type: "boolean", default: false },
+  run: { type: "boolean", default: false },
   agent: { type: "string" },
   model: { type: "string" },
   effort: { type: "string" },
@@ -101,7 +102,7 @@ const ACCEPTS: Record<(typeof COMMANDS)[number], Option[]> = {
   doctor: ["backend"],
   init: ["action"],
   new: ["issue", "title", "body", "id", "no-interview", "dry-run", "force", ...MODEL],
-  verify: ["base", "json", "out", "fail-on", "test-context-kb", "suggest-tests", "test-results", "max-diff-kb", "write-tests", "recheck", ...MODEL],
+  verify: ["base", "json", "out", "fail-on", "test-context-kb", "suggest-tests", "test-results", "max-diff-kb", "write-tests", "recheck", "run", ...MODEL],
   refine: ["yes", "check"],
   check: [],
   feedback: ["contract"],
@@ -284,6 +285,7 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
           ...(values["max-diff-kb"] ? { maxDiffKb: Number(values["max-diff-kb"]) } : {}),
           writeTests: values["write-tests"],
           recheck: values.recheck,
+          run: values.run,
           failOn,
         });
         return exitCode;

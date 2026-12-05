@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   draftContract,
   analyzeImpact,
+  mutantsFor,
   changedManifests,
   reusableReviews,
   findExistingTests,
@@ -22,6 +23,7 @@ import {
   ContractParseError,
   isSafeContractId,
   parseContract,
+  type MergePolicy,
   reviewersFor,
   serializeContract,
   unmatchedScopeGlobs,
@@ -35,6 +37,7 @@ import { trustedConfig } from "./trusted.ts";
 import { fetchIssue, slugify, type Request } from "./issue.ts";
 import { INTENTS_DIR, LocalRepo, VOUCH_DIR } from "./repo.ts";
 import { closest } from "./typos.ts";
+import { runCommand, runMutation, type CommandResult, type MutationResult } from "./run-checks.ts";
 
 const VOUCH_README = `# .vouch
 
@@ -83,6 +86,22 @@ verification:
   council:
     seats: 3
     models: []     # cycled across seats; empty = the default model for each
+
+# Commands Vouch can run as proof with \`vouch verify --run\` (read from the target branch, so a
+# PR can't change what runs). A contract lists the ones that apply: \`checks: [test, smoke]\`.
+# checks:
+#   test:
+#     run: npm test
+#     timeoutSec: 300
+#   smoke:
+#     run: ./scripts/smoke.sh
+
+# Deliberate bugs: with --run, Vouch makes small bugs in the changed lines, one at a time, and runs
+# the \`test\` check against each. A bug the tests don't catch means they don't really prove that code.
+mutation:
+  # test: test        # a name from checks; leave unset to skip
+  maxMutants: 20
+  timeBudgetSec: 300
 
 # Cost guard for one run. Over maxTokens (estimated before any model call), only a cheap triage
 # check runs with triageModel, and the change needs a person: it isn't fully verified.
@@ -345,6 +364,11 @@ export interface VerifyOptions {
   /** Refuse diffs larger than this (KB) before any model call. Default 300. */
   maxDiffKb?: number;
   /**
+   * Run the contract's named checks from policy.yml, and the tests against deliberate bugs in
+   * the changed lines (mutation in policy.yml). Runs repository code: only where you trust it.
+   */
+  run?: boolean;
+  /**
    * Re-run the verifier and only the specialists that found something blocking last time; carry
    * the clean ones over. For an agent's fix loop. The packet can't earn auto; CI runs in full.
    */
@@ -429,10 +453,11 @@ export async function verify(
   if (vouchFiles.includes(".vouch/policy.yml")) {
     ctx.log(`  note: this change edits .vouch/policy.yml; the policy from ${base} applies until it merges`);
   }
+  const ran = opts.run ? await runChecks(ctx, repo, policy.policy, contract, diff, eco) : undefined;
   const head = repo.head();
   const { packet, usage } = await withProgress(ctx, "Verifying", () =>
     verifyChange(
-      { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests, impact, manifests, guidance: readGuidance(repo, "verification", trusted), contractCheck: check, newContractNeedsReview: opts.newContractNeedsReview ?? false, policy, vouchFiles, reviewers: plan.roles, council: plan.council, reuse, budget: policy.policy.budget, checks: { depth: plan.depth, reason: plan.reason }, ...(testRun ? { testRun } : {}) },
+      { contract, diff, subject: { repo: repo.slug(), ...(head ? { headSha: head } : {}) }, existingTests: tests, impact, manifests, guidance: readGuidance(repo, "verification", trusted), contractCheck: check, newContractNeedsReview: opts.newContractNeedsReview ?? false, policy, vouchFiles, reviewers: plan.roles, council: plan.council, reuse, budget: policy.policy.budget, ...(ran?.commands.length ? { commands: ran.commands } : {}), ...(ran?.mutation ? { mutation: ran.mutation } : {}), ...(ran?.testsRan ? { testsRan: true } : {}), ...(ran?.flags.length ? { flags: ran.flags } : {}), checks: { depth: plan.depth, reason: plan.reason }, ...(testRun ? { testRun } : {}) },
       ctx.llm,
     ),
   );
@@ -621,4 +646,53 @@ export async function refine(ctx: Ctx, opts: RefineOptions): Promise<number> {
   writeFileSync(abs, r.proposed);
   ctx.log(`Updated ${path}.`);
   return 0;
+}
+
+/**
+ * `vouch verify --run`: the contract's named checks, then the tests against deliberate bugs.
+ * Everything that runs comes from the target branch's policy; problems with the setup become
+ * flags in the packet rather than errors, so a run always ends with a packet.
+ */
+async function runChecks(
+  ctx: Ctx,
+  repo: LocalRepo,
+  policy: MergePolicy,
+  contract: IntentContract,
+  diff: string,
+  eco: ReturnType<ReturnType<typeof trustedConfig>["ecosystems"]>,
+): Promise<{ commands: CommandResult[]; mutation?: MutationResult; testsRan: boolean; flags: string[] }> {
+  const commands: CommandResult[] = [];
+  const flags: string[] = [];
+  let testsRan = false;
+  for (const name of contract.checks ?? []) {
+    const check = policy.checks[name];
+    if (!check) {
+      flags.push(`the contract asks for check "${name}", which .vouch/policy.yml doesn't define`);
+      continue;
+    }
+    const r = await withProgress(ctx, `Running ${name}`, () => runCommand(name, check.run, repo.root, check.timeoutSec));
+    ctx.log(`  check ${name}: ${r.ok ? "passed" : r.timedOut ? "timed out" : `failed (exit ${r.exitCode})`} in ${Math.round(r.durationMs / 1000)}s`);
+    if (r.ok && name === policy.mutation.test) testsRan = true;
+    commands.push(r);
+  }
+  let mutation: MutationResult | undefined;
+  const testName = policy.mutation.test;
+  if (testName) {
+    const test = policy.checks[testName];
+    if (!test) flags.push(`mutation.test names check "${testName}", which .vouch/policy.yml doesn't define`);
+    else {
+      const mutants = mutantsFor(diff, (p) => (existsSync(repo.path(p)) ? readFileSync(repo.path(p), "utf8") : undefined), eco, policy.mutation.maxMutants);
+      mutation = await withProgress(ctx, `Trying ${mutants.length} deliberate bug(s)`, () =>
+        runMutation(repo.root, mutants, { test, timeBudgetSec: policy.mutation.timeBudgetSec }),
+      );
+      if (mutation.baseline === "passed") testsRan = true;
+      ctx.log(
+        mutation.baseline === "passed"
+          ? `  deliberate bugs: the tests caught ${mutation.killed} of ${mutation.total - mutation.notRun}${mutation.survived.length ? `; missed ${mutation.survived.map((s) => `${s.file}:${s.line} ${s.from}→${s.to}`).join(", ")}` : ""}`
+          : `  deliberate bugs: not tried (${mutation.reason})`,
+      );
+    }
+  }
+  if (!commands.length && !testName && !flags.length) ctx.log("  --run: nothing to run (no checks in this contract, and no mutation.test in .vouch/policy.yml)");
+  return { commands, ...(mutation ? { mutation } : {}), testsRan, flags };
 }

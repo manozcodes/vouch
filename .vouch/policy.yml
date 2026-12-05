@@ -26,6 +26,18 @@ verification:
     seats: 3
     models: []     # cycled across seats; empty = the default model for each
 
+# Commands Vouch can run as proof with `vouch verify --run`. A contract lists the ones that apply.
+checks:
+  test:
+    run: pnpm -s vitest run
+    timeoutSec: 300
+
+# Deliberate bugs in the changed lines, tested against `test` with --run.
+mutation:
+  test: test
+  maxMutants: 20
+  timeBudgetSec: 600
+
 # Cost guard for one run. Over maxTokens (estimated before any model call), only a cheap triage
 # check runs with triageModel, and the change needs a person: it isn't fully verified.
 budget:

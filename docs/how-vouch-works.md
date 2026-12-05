@@ -20,7 +20,7 @@ Vouch doesn't have one right way to be used. A solo builder prompting an agent i
 
 **Separate builder and checker.** However good an agent is, checking its own work is the weakest check there is. Vouch always checks in a fresh call that sees the diff and the tests. *Bend it:* run the check wherever suits you: in your terminal, from the agent through MCP, when the agent stops (the Stop hook), or on every PR.
 
-**Proof means a test that would fail.** Implementation code alone never proves a criterion, and a test that can't fail proves nothing. The test-strength reviewer challenges every "proven" claim. *Bend it:* pass `--test-results` from your real test run and failed or skipped tests stop counting as proof.
+**Proof means a test that would fail.** Implementation code alone never proves a criterion, and a test that can't fail proves nothing. The test-strength reviewer challenges every "proven" claim, and with `--run` Vouch checks for real: it puts small deliberate bugs into the changed lines and runs your tests against each one. Any bug the tests miss is reported, and the change can't merge on its own. *Bend it:* name your test command and other checks in `policy.yml`, choose how many bugs and how much time, or pass `--test-results` from your own CI run instead.
 
 **Different reviewers for different jobs.** One general reviewer misses things that a reviewer with one job catches. Vouch adds security, side-effects and test-strength reviewers for changes that warrant them. *Bend it:* choose them per risk level in `policy.yml`. A side project can keep the verifier alone; a payments service can run the whole team on everything.
 

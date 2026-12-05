@@ -132,6 +132,31 @@ export const ProofPacket = z.object({
       shared: z.array(z.object({ file: z.string(), lanes: z.array(z.string()) })),
     })
     .optional(),
+  /** Named checks Vouch ran (--run): their exit, time and the end of their output. */
+  commands: z
+    .array(
+      z.object({
+        name: z.string(),
+        run: z.string(),
+        ok: z.boolean(),
+        exitCode: z.number().int().nullable(),
+        timedOut: z.boolean(),
+        durationMs: z.number().int().nonnegative(),
+        outputTail: z.string(),
+      }),
+    )
+    .optional(),
+  /** Deliberate bugs in the changed lines, and which ones the tests caught (--run). */
+  mutation: z
+    .object({
+      baseline: z.enum(["passed", "failed", "skipped"]),
+      reason: z.string().optional(),
+      total: z.number().int().nonnegative(),
+      killed: z.number().int().nonnegative(),
+      survived: z.array(z.object({ file: z.string(), line: z.number().int().positive(), from: z.string(), to: z.string() })),
+      notRun: z.number().int().nonnegative(),
+    })
+    .optional(),
   /** The cost guard: the run's estimate, the limit, and whether it fell back to a triage check. */
   budget: z
     .object({ estimatedTokens: z.number().int().nonnegative(), maxTokens: z.number().int().positive(), overBudget: z.boolean(), triageModel: z.string().optional() })

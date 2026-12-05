@@ -94,6 +94,7 @@ vouch verify 142-refund-flow --fail-on attention --out packet.json
 vouch verify --suggest-tests         # also drafts the tests for unproven criteria (one extra call)
 vouch verify --write-tests           # ...and saves them as new files to review and run
 vouch verify --recheck               # after fixing findings: re-run only the reviewers that blocked last time
+vouch verify --run                   # also run the contract's checks and test the tests with deliberate bugs
 vouch rank 142-refund-flow try-a try-b try-c   # best of N: verify several attempts at one contract, rank them
 vouch refine 142-refund-flow         # tidies a contract in place after showing the diff; no model calls
 vouch refine --check                 # CI: exit 1 if refine would change anything (never writes)
@@ -257,6 +258,15 @@ The model defaults to `claude-opus-5-5` at `high` effort. Override it with `--mo
 - **When a revert says why, the PR's own packet usually named that cause before merge.** 9 of the 24 reverts gave a concrete technical reason. The PR's own packet named it in 4 and partly in 3 (61%), while another PR's packet from the same repo named none (0%), so AUC 0.89 (0.72–1.00). Both misses were build breaks the diff alone can't show. One was a merge duplicate, which Vouch now detects deterministically.
 
 `pnpm backtest causes` runs the second test: a blind judge per packet, plus a control packet from the same repo.
+
+## Run checks, and test the tests: `vouch verify --run`
+
+A model reading the code can be fooled; running it can't. With `--run`, Vouch runs real commands and adds the results to the Proof Packet as facts:
+
+- **Named checks.** `.vouch/policy.yml` defines commands under `checks:` (`test: npm test`, `smoke: ./scripts/smoke.sh`, each with a `timeoutSec`). A contract lists the ones that prove its work: `checks: [test, smoke]`. A check that fails or times out needs a person, and the verifier sees the end of its output.
+- **Deliberate bugs.** With `mutation.test` set to one of those checks, Vouch makes small bugs in the lines the change added to shipped code, one at a time: `<` to `>=`, `&&` to `||`, `true` to `false`, `+` to `-`, a number plus one. It runs the tests against each one and always puts the file back, even after Ctrl+C or a crash (the next run restores it). A bug the tests don't catch means they don't really check that code: the verifier is told which ones, and the change can't be *auto*. At most `maxMutants` bugs (20) within `timeBudgetSec` (300), changed lines only, so it stays quick. Comments, imports and operators without spaces around them (arrows, generics) are left alone. If the tests already fail, no bugs are tried.
+
+When the policy's test check passes, that also counts as the tests having run, so a fully proven, low-risk change can be *auto* without separate CI results. The commands come from the target branch's policy, so a PR can't change what runs. `--run` runs your repository's code: use it where you trust that code. In the GitHub Action it's off unless you set `run-checks: "true"` (and install dependencies in an earlier step). Agents can ask for it through MCP (`run: true` on `vouch_verify`).
 
 ## Stop hook: the agent can't say "done" until Vouch agrees
 

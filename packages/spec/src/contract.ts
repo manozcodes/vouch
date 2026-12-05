@@ -78,6 +78,8 @@ export const IntentContract = z.object({
    * approves every change, "sample" rules out auto-merge. It can only make the policy stricter.
    */
   review: z.enum(["always", "sample"]).optional(),
+  /** Named checks from policy.yml that prove this work (e.g. [test, smoke]); run by `vouch verify --run`. */
+  checks: z.array(z.string()).optional(),
   /** Optional split of the work into lanes (see Lane). Two or more when given. */
   lanes: z.array(Lane).min(2).optional(),
   /** Markdown body: background, constraints, links. Not in frontmatter. */

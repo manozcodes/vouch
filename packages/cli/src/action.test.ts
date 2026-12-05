@@ -55,7 +55,7 @@ describe("readActionEnv", () => {
       INPUT_CONTRACT: "",
     });
     expect(env).toMatchObject({ workspace: "/w", repository: "acme/shop", pr: 42, baseRef: "main", token: "tok" });
-    expect(env.inputs).toEqual({ task: "verify", failOn: "attention", suggestTests: true, requireContract: false, newContractNeedsReview: true, comment: true, commentAuthor: "github-actions[bot]" });
+    expect(env.inputs).toEqual({ task: "verify", runChecks: false, failOn: "attention", suggestTests: true, requireContract: false, newContractNeedsReview: true, comment: true, commentAuthor: "github-actions[bot]" });
     expect(readActionEnv({ "INPUT_NEW-CONTRACT": "allow" }).inputs.newContractNeedsReview).toBe(false);
     expect(() => readActionEnv({ "INPUT_FAIL-ON": "sometimes" })).toThrow(/fail-on must be/);
   });
@@ -99,7 +99,7 @@ describe("runAction", () => {
     token: "t",
     apiUrl: "https://api",
     stepSummary: summary,
-    inputs: { task: "verify", failOn: "fail", suggestTests: false, requireContract: false, newContractNeedsReview: false, comment: true, commentAuthor: "github-actions[bot]", ...over },
+    inputs: { task: "verify", runChecks: false, failOn: "fail", suggestTests: false, requireContract: false, newContractNeedsReview: false, comment: true, commentAuthor: "github-actions[bot]", ...over },
   });
   const ctxFor =
     (client: Anthropic) =>
