@@ -1,5 +1,6 @@
-# Publishes @vouchdev/cli to npm when a version tag is pushed (git tag v0.6.0 && git push origin v0.6.0).
-# Needs an NPM_TOKEN repository secret: an npm automation token that can publish to the @vouchdev scope.
+# Publishes @vouchdev/cli to npm when a version tag is pushed (git tag v0.7.0 && git push origin v0.7.0).
+# No npm token: npm trusts this workflow directly (trusted publishing, configured on the package's
+# npmjs.com settings for manozcodes/vouch and release.yml), using GitHub's short-lived OIDC identity.
 name: Release
 
 on:
@@ -8,7 +9,7 @@ on:
 
 permissions:
   contents: write # to create the GitHub release
-  id-token: write # npm provenance: the package links back to this workflow run
+  id-token: write # trusted publishing and provenance: npm verifies this run's identity
 
 jobs:
   publish:
@@ -22,6 +23,8 @@ jobs:
           cache: pnpm
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
+      # Trusted publishing needs npm 11.5.1 or newer; Node 22 ships an older npm.
+      - run: npm install -g npm@^11.5.1 && npm --version
       - name: The tag must match the CLI's version
         run: |
           version=$(node -p "require('./packages/cli/package.json').version")
@@ -37,8 +40,6 @@ jobs:
       - name: Publish to npm
         working-directory: packages/cli
         run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       - name: GitHub release
         run: gh release create "$GITHUB_REF_NAME" --generate-notes --title "Vouch $GITHUB_REF_NAME"
         env:
