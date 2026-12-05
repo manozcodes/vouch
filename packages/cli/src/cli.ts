@@ -5,6 +5,8 @@ import { doctor } from "./doctor.ts";
 import { feedback, learn } from "./learn.ts";
 import { localLedger, renderStats } from "./ledger.ts";
 import { rank } from "./rank.ts";
+import { hookStop, type HookAgent } from "./hook.ts";
+import { hookInstall } from "./hook-install.ts";
 import { LocalRepo } from "./repo.ts";
 import { ledgerStats } from "@vouchdev/spec";
 import { serveMcp } from "./mcp.ts";
@@ -29,6 +31,10 @@ Usage:
   vouch learn [--yes] [--no-propose] refresh the repo profile and propose team conventions from feedback
   vouch rank <contract> <branch> <branch> [...] [--base main] [--json]
                                      best of N: verify several attempts at one contract and rank them
+  vouch hook install [--agent claude-code|cursor]
+                                     make the agent's Stop hook run Vouch, and add the Vouch skill (both agents by default)
+  vouch hook stop --agent claude-code|cursor
+                                     the Stop hook itself: reads the agent's JSON on stdin, answers on stdout
   vouch ledger [--json]              how the merge policy's decisions turned out, from the vouch-ledger branch
   vouch mcp                          run as an MCP server so coding agents can read contracts and verify their work
 
@@ -70,6 +76,7 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
         "max-diff-kb": { type: "string" },
         "write-tests": { type: "boolean", default: false },
         recheck: { type: "boolean", default: false },
+        agent: { type: "string" },
         model: { type: "string" },
         effort: { type: "string" },
         backend: { type: "string" },
@@ -162,6 +169,24 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
         });
         return ranked[0]?.packet ? 0 : 1;
       }
+      case "hook": {
+        const [sub] = rest;
+        const agent = values.agent as HookAgent | undefined;
+        if (agent && !["claude-code", "cursor"].includes(agent)) throw new Error("--agent must be claude-code or cursor");
+        if (sub === "install") {
+          hookInstall(ctx, agent ? [agent] : ["claude-code", "cursor"]);
+          return 0;
+        }
+        if (sub === "stop") {
+          if (!agent) throw new Error("Usage: vouch hook stop --agent claude-code|cursor");
+          const stdin = await readStdin();
+          // stdout carries only the agent's JSON answer; Vouch's own output goes to stderr.
+          const answer = await hookStop((cwd) => ({ ...ctx, cwd, out: () => {}, log: (t) => process.stderr.write(`${t}\n`), ask: null }), agent, stdin, ctx.cwd);
+          ctx.out(answer);
+          return 0;
+        }
+        throw new Error("Usage: vouch hook install [--agent claude-code|cursor] | vouch hook stop --agent claude-code|cursor");
+      }
       case "ledger": {
         const ledger = localLedger(new LocalRepo(ctx.cwd));
         if (!ledger) {
@@ -181,4 +206,12 @@ export async function main(argv: string[], ctxFor: (llm: Ctx["llm"]) => Ctx = de
     ctx.log(`error: ${(e as Error).message}`);
     return 2;
   }
+}
+
+/** All of stdin, or "" when nothing is piped in (an interactive terminal). */
+async function readStdin(): Promise<string> {
+  if (process.stdin.isTTY) return "";
+  const chunks: Buffer[] = [];
+  for await (const c of process.stdin) chunks.push(c as Buffer);
+  return Buffer.concat(chunks).toString("utf8");
 }
