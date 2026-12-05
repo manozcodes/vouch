@@ -10,6 +10,27 @@ You write down what a change should do (an **Intent Contract**). You or any agen
 
 Vouch works with any language or stack, runs locally or as a GitHub Action, and learns your team's conventions over time (only with your approval). Use it however you build: on your own with one agent, with the agent's Stop hook, through MCP, on every PR, or across many agents at once. [How Vouch works](docs/how-vouch-works.md) explains the design and how to bend it; [Workflows](docs/workflows.md) has a recipe for each setup.
 
+## See it
+
+```console
+$ npm install -g @vouchdev/cli
+$ vouch init
+Created: .vouch/intents/, .vouch/README.md, .vouch/policy.yml, .vouch/.gitignore
+$ vouch new --title "Let support refund single items"     # a few questions, then the contract
+$ vouch verify                                             # after you or your agent did the work
+```
+
+The packet leads with the decision and why, and folds the rest:
+
+```text
+🔴 Needs you — Run Vouch on Vouch's own pull requests
+⚠️ Needs attention · High risk · 3/3 criteria proven · 4 files
+What was asked: ✅ matches the original request
+▸ What could break   ▸ Criteria   ▸ Scope   ▸ Specialist reviews (security, side effects ×3 seats, test strength)
+```
+
+That's a real one: Vouch checking its own pull request, [in full on PR #3](https://github.com/manozcodes/vouch/pull/3#issuecomment-7418024191). [What we learned building and testing it](docs/launch-post.md).
+
 ## Quick start
 
 **You need:** Node.js 20+ (22+ to work on Vouch itself), git, and one way to reach Claude:
