@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import type { ProofPacket } from "@vouchdev/spec";
 import { pickContract, verify } from "./commands.ts";
 import type { Ctx } from "./context.ts";
@@ -34,6 +34,19 @@ export interface StopHookInput {
   now?: Date;
 }
 
+/** A session started before run records existed keeps its round count (from .vouch/.cache/hook-state.json). */
+function legacyHookState(repo: LocalRepo, session: string): HookState | undefined {
+  try {
+    const old = JSON.parse(readFileSync(repo.path(VOUCH_DIR, ".cache", "hook-state.json"), "utf8")) as { sessions?: Record<string, Omit<HookState, "session"> & { updated?: string }> };
+    const s = old.sessions?.[session];
+    if (!s) return undefined;
+    const { updated: _u, ...rest } = s;
+    return { ...rest, session };
+  } catch {
+    return undefined;
+  }
+}
+
 export async function runStopHook(ctx: Ctx, input: StopHookInput): Promise<HookResult> {
   const now = input.now ?? new Date();
   const maxRounds = input.maxRounds ?? MAX_ROUNDS;
@@ -46,7 +59,8 @@ export async function runStopHook(ctx: Ctx, input: StopHookInput): Promise<HookR
   if (!existsSync(repo.path(VOUCH_DIR))) return { kind: "allow" }; // Vouch isn't set up here
 
   const run = Run.start(repo.root, { kind: "hook", id: hookRunId(input.session), now: () => now });
-  const s: HookState = (run.record.hook ??= { session: input.session, rounds: 0 });
+  const s: HookState = (run.record.hook ??= legacyHookState(repo, input.session) ?? { session: input.session, rounds: 0 });
+  let error: string | undefined;
 
   try {
     try {
@@ -97,10 +111,13 @@ export async function runStopHook(ctx: Ctx, input: StopHookInput): Promise<HookR
     return { kind: "block", reason: blockReason(packet, s.rounds, maxRounds) };
   } catch (e) {
     // Credentials, a nested session, a network error: report it, never trap the agent.
-    return { kind: "note", message: `Vouch couldn't check this work: ${(e as Error).message.split("\n")[0]}` };
+    error = (e as Error).message.split("\n")[0];
+    return { kind: "note", message: `Vouch couldn't check this work: ${error}` };
   } finally {
     // The session can come back (the agent tries to stop again), so the record stays reopenable.
-    run.update({ status: s.lastVerdict === "pass" || !s.lastVerdict ? "done" : s.rounds >= maxRounds ? "failed" : "running" });
+    if (error) run.event("error", { error });
+    const status = error ? "failed" : s.lastVerdict === "pass" || !s.lastVerdict ? "done" : s.rounds >= maxRounds ? "failed" : "running";
+    run.update({ status, ...(error ? { error } : {}) });
     pruneRuns(repo.root, now);
   }
 }

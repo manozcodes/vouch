@@ -137,6 +137,17 @@ describe("the Stop hook", () => {
       const r = await hook(m.client);
       expect(r.kind).toBe("note");
       expect(r.kind === "note" && r.message).toMatch(/^Vouch couldn't check this work: /);
+      const record = JSON.parse(readFileSync(join(root, ".vouch/runs", hookRunId("s1"), "run.json"), "utf8"));
+      expect(record).toMatchObject({ kind: "hook", status: "failed", error: expect.stringContaining("credentials") });
+    });
+
+    it("keeps the round count of a session started before run records existed", async () => {
+      write(".vouch/.cache/hook-state.json", JSON.stringify({ sessions: { s1: { rounds: 3, lastVerdict: "attention", updated: "2026-12-05T00:00:00Z" } } }));
+      write("src/refund.ts", "export const refund = (n = 1) => n;\n");
+      const m = model();
+      const r = await hook(m.client);
+      expect(r.kind === "note" && r.message).toContain("still not vouched for after 3 rounds");
+      expect(m.calls()).toBe(0);
     });
   });
 });

@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { Ctx } from "./context.ts";
 import { agentInvocation, runPipeline, type PipelineOptions } from "./pipeline.ts";
 import { listRuns } from "./runs.ts";
+import { main } from "./cli.ts";
 
 const ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@e.x", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@e.x" };
 let root: string;
@@ -30,7 +31,13 @@ process.stdin.on("data", (d) => (prompt += d));
 process.stdin.on("end", () => {
   const mode = process.env.AGENT_MODE || "edit";
   if (mode === "fail") { console.error("agent: out of credits"); process.exit(3); }
-  if (mode === "hang") { setTimeout(() => {}, 60000); return; }
+  if (mode === "hang") {
+    // A child of its own, like a test runner the agent started: it must be stopped too.
+    const kid = require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+    fs.writeFileSync(process.env.PID_FILE, String(kid.pid));
+    setTimeout(() => {}, 60000);
+    return;
+  }
   if (mode === "idle") return;
   if (mode === "once" && fs.existsSync("src/refund.js")) return;
   fs.mkdirSync("src", { recursive: true });
@@ -117,6 +124,9 @@ describe("vouch run", () => {
     expect(r.out).toContain("7-refunds");
     expect(r.log).toContain("Vouch doesn't commit, push or merge");
     expect(r.log).toContain(`git worktree remove ${r.record.worktree}`);
+    // Vouch never commits the work: the run's branch is where it started.
+    expect(git("rev-parse", r.record.branch!)).toBe(git("rev-parse", "main"));
+    expect(git("-C", r.record.worktree!, "status", "--porcelain")).toContain("src/refund.js");
   });
 
   it("sends the open findings back to the agent and rechecks, until vouched for", async () => {
@@ -168,12 +178,61 @@ describe("vouch run", () => {
     expect(r.record.steps.at(-1)).toMatchObject({ name: "build", status: "failed" });
   });
 
-  it("stops the agent and records the run as stopped when interrupted", async () => {
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const waitFor = async (check: () => boolean) => {
+    for (let i = 0; i < 100 && !check(); i++) await new Promise((r) => setTimeout(r, 50));
+  };
+
+  it("stops the agent and everything it started when interrupted, and records the run as stopped", async () => {
+    const pidFile = join(worktrees, "pid");
+    process.env.PID_FILE = pidFile;
     const abort = new AbortController();
-    setTimeout(() => abort.abort(), 500);
+    const kill = setInterval(() => existsSync(pidFile) && (abort.abort(), clearInterval(kill)), 50);
     const r = await pipeline(model("proven").client, { signal: abort.signal }, "hang");
+    delete process.env.PID_FILE;
     expect(r.exitCode).toBe(130);
     expect(r.record.status).toBe("stopped");
+    const kid = Number(readFileSync(pidFile, "utf8"));
+    await waitFor(() => !alive(kid));
+    expect(alive(kid)).toBe(false);
+  });
+
+  it("stops an agent that runs past timeoutSec and records why", async () => {
+    write(".vouch/policy.yml", policy().replace("timeoutSec: 30", "timeoutSec: 1"));
+    git("commit", "-q", "-am", "short timeout");
+    process.env.PID_FILE = join(worktrees, "pid");
+    const r = await pipeline(model("proven").client, {}, "hang");
+    delete process.env.PID_FILE;
+    expect(r.exitCode).toBe(2);
+    expect(r.record).toMatchObject({ status: "failed", error: expect.stringContaining("ran past 1s and was stopped (run.timeoutSec)") });
+    const kid = Number(readFileSync(join(worktrees, "pid"), "utf8"));
+    await waitFor(() => !alive(kid));
+    expect(alive(kid)).toBe(false);
+  });
+
+  it("Ctrl+C on the command line stops the run", async () => {
+    const pidFile = join(worktrees, "pid");
+    process.env.PID_FILE = pidFile;
+    process.env.AGENT_MODE = "hang";
+    const log: string[] = [];
+    const ctx: Ctx = { cwd: root, llm: { client: model("proven").client }, out: () => {}, log: (t) => log.push(t), ask: null };
+    const sigint = setInterval(() => existsSync(pidFile) && (process.emit("SIGINT"), clearInterval(sigint)), 50);
+    try {
+      expect(await main(["run", "7-refunds", "--in-place"], () => ctx)).toBe(130);
+    } finally {
+      delete process.env.PID_FILE;
+      delete process.env.AGENT_MODE;
+    }
+    expect(listRuns(root)[0]).toMatchObject({ kind: "pipeline", status: "stopped" });
+    expect(log.join("\n")).toContain("was interrupted");
+    expect(process.listenerCount("SIGINT")).toBe(0);
   });
 
   it("uses the target branch's agent, not one the branch sets for itself", async () => {
@@ -193,7 +252,60 @@ describe("vouch run", () => {
   });
 });
 
+describe("vouch verify on its own", () => {
+  it("records its own run: steps, events and the packet, with git status unchanged", async () => {
+    write("src/refund.js", "module.exports = (n) => n;\n");
+    const before = git("status", "--porcelain");
+    const ctx: Ctx = { cwd: root, llm: { client: model("proven").client }, out: () => {}, log: () => {}, ask: null };
+    expect(await main(["verify", "--fail-on", "never"], () => ctx)).toBe(0);
+    const [run] = listRuns(root);
+    expect(run).toMatchObject({ kind: "verify", status: "done", contract: "7-refunds", base: "main", branch: "main", packets: 1, verdict: "pass" });
+    expect(run!.steps.map((s) => [s.name, s.status])).toEqual([["verify", "done"]]);
+    const dir = join(root, ".vouch/runs", run!.id);
+    const events = readFileSync(join(dir, "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l).type);
+    expect(events).toEqual(["start", "step", "step", "packet", "finish"]);
+    expect(JSON.parse(readFileSync(join(dir, "packet.json"), "utf8")).contractId).toBe("7-refunds");
+    expect(git("status", "--porcelain")).toBe(before);
+  });
+});
+
 describe("agent adapters", () => {
+  /** Stand-ins for the real CLIs on PATH: they record how they were called and make a change. */
+  function fakeCli(name: string): string {
+    const bin = mkdtempSync(join(tmpdir(), "vouch-bin-"));
+    const calls = join(bin, "calls.json");
+    writeFileSync(
+      join(bin, name),
+      `#!/usr/bin/env node\nconst fs = require("fs");\nlet p = "";\nprocess.stdin.on("data", (d) => (p += d));\nprocess.stdin.on("end", () => {\n  fs.writeFileSync(${JSON.stringify(calls)}, JSON.stringify({ args: process.argv.slice(2), prompt: p }));\n  fs.mkdirSync("src", { recursive: true });\n  fs.appendFileSync("src/refund.js", "// ${name}\\n");\n});\n`,
+      { mode: 0o755 },
+    );
+    return bin;
+  }
+
+  for (const [agent, cli, args] of [
+    ["claude-code", "claude", ["-p", "--permission-mode", "acceptEdits"]],
+    ["codex", "codex", ["exec", "--full-auto", "-"]],
+  ] as const) {
+    it(`runs ${cli} through the whole pipeline when run.agent is ${agent}`, async () => {
+      write(".vouch/policy.yml", `policy: 1\nrun:\n  agent: ${agent}\n`);
+      git("commit", "-q", "-am", agent);
+      const bin = fakeCli(cli);
+      const path = process.env.PATH;
+      process.env.PATH = `${bin}:${path}`;
+      try {
+        const r = await pipeline(model("proven").client);
+        expect(r.exitCode).toBe(0);
+        expect(r.record.agent).toBe(agent);
+        const call = JSON.parse(readFileSync(join(bin, "calls.json"), "utf8"));
+        expect(call.args).toEqual(args);
+        expect(call.prompt).toContain("Refunding one item returns its price.");
+        expect(readFileSync(join(r.record.worktree!, "src/refund.js"), "utf8")).toBe(`// ${cli}\n`);
+      } finally {
+        process.env.PATH = path;
+      }
+    });
+  }
+
   it("start each agent's own CLI non-interactively with the prompt on stdin", () => {
     expect(agentInvocation({ agent: "claude-code", timeoutSec: 1, maxFixRounds: 0 })).toMatchObject({ command: "claude", args: ["-p", "--permission-mode", "acceptEdits"], shell: false });
     expect(agentInvocation({ agent: "codex", timeoutSec: 1, maxFixRounds: 0 })).toMatchObject({ command: "codex", args: ["exec", "--full-auto", "-"], shell: false });
