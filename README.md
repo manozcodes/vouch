@@ -12,7 +12,7 @@ Vouch works with any language or stack, runs locally or as a GitHub Action, and 
 
 ## Quick start
 
-**You need:** Node.js 20+ (22 recommended), git, and one way to reach Claude:
+**You need:** Node.js 20+ (22+ to work on Vouch itself), git, and one way to reach Claude:
 
 | Option | Costs | Set up |
 |---|---|---|
@@ -20,7 +20,13 @@ Vouch works with any language or stack, runs locally or as a GitHub Action, and 
 | `ant` CLI login | API credits | `ant auth login` |
 | Your Claude Pro/Max plan | your plan's limits | Claude Code 2.1.280+ and `claude` logged in; then use `--backend claude-code` |
 
-**1. Get the code.** This repository is private; ask the owner to add you as a collaborator first.
+**1. Install.**
+
+```bash
+npm install -g @vouchdev/cli
+```
+
+That's the whole install once the first npm release is out (see [docs/GOING-PUBLIC.md](docs/GOING-PUBLIC.md)). Until then, or to work on Vouch itself, install from source. This repository is private for now; ask the owner to add you as a collaborator first.
 
 ```bash
 git clone https://github.com/manozcodes/vouch.git
@@ -253,6 +259,8 @@ Tests, fixtures, examples and docs that fall outside a contract's scope are list
 The model defaults to `claude-opus-5-5` at `high` effort. Override it with `--model` / `--effort` or `VOUCH_MODEL`.
 
 ### What the backtests found (December 2026, PRs merged after the model's training cutoff)
+
+The full write-up, with what was and wasn't measured and how to reproduce it, is in [docs/accuracy.md](docs/accuracy.md).
 
 - **Vouch doesn't predict which PRs get reverted.** On 48 PRs from 8 repos (24 reverted, 24 held), neither the evidence gap (AUC 0.62, 95% range 0.45–0.77) nor the risk tier (0.57, 0.43–0.72) separates the groups reliably. vscode alone looked promising (0.73), but 7 other repos pooled came out at 0.51.
 - **When a revert says why, the PR's own packet usually named that cause before merge.** 9 of the 24 reverts gave a concrete technical reason. The PR's own packet named it in 4 and partly in 3 (61%), while another PR's packet from the same repo named none (0%), so AUC 0.89 (0.72–1.00). Both misses were build breaks the diff alone can't show. One was a merge duplicate, which Vouch now detects deterministically.
