@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import type Anthropic from "@anthropic-ai/sdk";
 import { DEFAULT_POLICY, parseContract, type IntentContract } from "@vouchdev/spec";
 import { describe, expect, it } from "vitest";
-import { findingById, renderPacketMarkdown, reusableReviews, verifyChange } from "./index.ts";
+import { findingById, mergeSeatLists, renderPacketMarkdown, reusableReviews, verifyChange } from "./index.ts";
 
 const contract: IntentContract = {
   ...parseContract(readFileSync(new URL("../../../examples/intents/142-refund-flow.md", import.meta.url), "utf8")),
@@ -166,5 +166,26 @@ describe("specialist reviewers", () => {
     expect(packet.risk.reasons).toContain("touches ledger");
     expect(packet.outcome!.decision).not.toBe("auto");
     expect(renderPacketMarkdown(packet, contract)).toContain("**Side effects** (reused from the previous run; nothing blocking then)");
+  });
+
+  it("merge the seats' worries into a short list: each seat's top ones first, repeats once, capped", () => {
+    expect(mergeSeatLists([["a1", "a2", "a3"], ["b1", "a1"], ["c1"]], 4)).toEqual({ shown: ["a1", "b1", "c1", "a2"], more: 1 });
+    expect(mergeSeatLists([[" x ", "x"], []])).toEqual({ shown: ["x"], more: 0 });
+  });
+
+  it("keep a council's side effects readable however much the seats say", async () => {
+    const seat = (s: number) => ({ tier: "medium", reasons: Array.from({ length: 9 }, (_, i) => `seat ${s} worry ${i + 1}`), blastRadius: [] });
+    const { client } = fake(verifier(), seat(1), seat(2), seat(3));
+    const { packet } = await verifyChange(
+      { contract, diff: DIFF, subject: { repo: "acme/shop" }, reviewers: ["side-effects"], council: { seats: 3, models: [] } },
+      { client },
+    );
+    const texts = packet.reviews![0]!.findings.map((f) => f.text);
+    // Each seat's top worries first, 8 in all; the rest (5 per seat, so 15 distinct, minus 8) counted, not listed.
+    expect(texts.slice(0, 3)).toEqual(["seat 1 worry 1", "seat 2 worry 1", "seat 3 worry 1"]);
+    expect(texts).toHaveLength(9);
+    expect(texts[8]).toBe("7 more worries from individual seats not listed; each seat's top ones are above");
+    expect(packet.risk.reasons).not.toContain(texts[8]); // the note isn't a risk reason
+    expect(packet.risk.reasons.filter((r) => r.startsWith("seat "))).toHaveLength(8);
   });
 });
