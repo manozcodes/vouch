@@ -18,3 +18,4 @@ export * from "./test-results.ts";
 export * from "./injection.ts";
 export * from "./reverts.ts";
 export * from "./reviewers.ts";
+export * from "./mutate.ts";

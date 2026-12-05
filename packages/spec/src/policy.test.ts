@@ -20,6 +20,8 @@ describe("merge policy file", () => {
       policy: 1,
       mode: "shadow",
       verification: { low: [], medium: [], high: ["security", "side-effects", "test-strength"], largeDiffKb: 100, council: { seats: 3, models: [] } },
+      checks: {},
+      mutation: { maxMutants: 20, timeBudgetSec: 300 },
       budget: { maxTokens: 300_000, triageModel: "claude-haiku-5-5" },
       needsPerson: { paths: [], blastRadius: 10 },
       override: [],

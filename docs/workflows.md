@@ -29,7 +29,7 @@ Vouch asks a few questions, then writes the contract to `.vouch/intents/`. Read 
 vouch verify
 ```
 
-The Proof Packet's first lines say whether it's vouched for and why not. Hand the open findings back to your agent, then check again cheaply:
+The Proof Packet's first lines say whether it's vouched for and why not. Add `--run` to have Vouch run your tests itself and try deliberate bugs on the changed lines, to see whether the tests would notice (set up `checks:` and `mutation:` in `.vouch/policy.yml` once). Hand the open findings back to your agent, then check again cheaply:
 
 ```bash
 vouch verify --recheck

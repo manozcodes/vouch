@@ -44,6 +44,10 @@ inputs:
     description: Draft tests for unproven criteria in the Proof Packet (one extra model call when there are gaps).
     required: false
     default: "false"
+  run-checks:
+    description: Run the contract's named checks and the tests against deliberate bugs in the changed lines, as defined in .vouch/policy.yml on the target branch. This runs the repository's code in the job, so install dependencies in an earlier step and enable it only where you trust the PR's code (fork PRs get a read-only token either way).
+    required: false
+    default: "false"
   comment:
     description: Post the Proof Packet as a PR comment (updated in place on re-runs).
     required: false
@@ -107,6 +111,7 @@ runs:
         INPUT_TEST_RESULTS: ${{ inputs.test-results }}
         INPUT_MAX_DIFF_KB: ${{ inputs.max-diff-kb }}
         INPUT_COMMENT: ${{ inputs.comment }}
+        INPUT_RUN_CHECKS: ${{ inputs.run-checks }}
         INPUT_COMMENT_AUTHOR: ${{ inputs.comment-author }}
         INPUT_MODEL: ${{ inputs.model }}
         INPUT_EFFORT: ${{ inputs.effort }}

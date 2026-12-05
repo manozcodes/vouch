@@ -183,6 +183,35 @@ export function renderPacketMarkdown(packet: ProofPacket, contract: IntentContra
     );
   }
 
+  if (packet.commands?.length || packet.mutation) {
+    const cmds = packet.commands ?? [];
+    const m = packet.mutation;
+    const failed = cmds.filter((c) => !c.ok).length;
+    const tried = m && m.baseline === "passed" ? m.total - m.notRun : 0;
+    const summary = [
+      cmds.length ? `${cmds.length - failed}/${cmds.length} checks passed` : "",
+      m ? (m.baseline === "passed" ? `tests caught ${m.killed}/${tried} deliberate bugs` : "deliberate bugs not tried") : "",
+    ].filter(Boolean);
+    lines.push(
+      ...fold(
+        `<b>Checks run</b>: ${summary.join(" · ")}`,
+        [
+          ...cmds.map((c) => `- ${c.ok ? "✅" : "❌"} **${c.name}** \`${c.run}\` ${c.ok ? "passed" : c.timedOut ? "timed out" : `failed (exit ${c.exitCode})`} in ${Math.round(c.durationMs / 1000)}s`),
+          ...(m
+            ? [
+                "",
+                m.baseline === "passed"
+                  ? `**Deliberate bugs** in the changed lines: the tests caught ${m.killed} of ${tried}${m.notRun ? ` (${m.notRun} not tried: out of time)` : ""}.`
+                  : `**Deliberate bugs** not tried: ${m.reason ?? m.baseline}.`,
+                ...(m.survived.length ? ["Not caught (the tests still passed with the bug in):", ...m.survived.map((s) => `- \`${s.file}:${s.line}\` \`${s.from}\` → \`${s.to}\``)] : []),
+              ]
+            : []),
+        ],
+        failed > 0 || (m?.survived.length ?? 0) > 0 || m?.baseline === "failed",
+      ),
+    );
+  }
+
   if (packet.reviews?.length) {
     const ROLE = { security: "Security", "side-effects": "Side effects", "test-strength": "Test strength" } as const;
     const blocking = packet.reviews.flatMap((r) => r.findings.filter((f) => f.severity === "blocking")).length;

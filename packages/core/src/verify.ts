@@ -21,6 +21,7 @@ import type { ExistingTest } from "./context.ts";
 import { randomBytes } from "node:crypto";
 import { FENCE_RULE, fence, injectionSignals } from "./injection.ts";
 import { manifestEditFacts, renderImpactForPrompt, type Impact, type ManifestFile } from "./impact.ts";
+import { renderRunForPrompt } from "./mutate.ts";
 import { renderTestRunForPrompt, skippedOrFocusedTests, statusOfEvidence, type TestRunSummary } from "./test-results.ts";
 import { changedFilesFromDiff, isTestFile } from "./diff.ts";
 import { LlmError, structuredCall, type LlmOptions } from "./llm.ts";
@@ -65,6 +66,7 @@ Evidence standard:
 Also assess risk independently of the contract's declared tier. Changes are most often rolled back for side effects nobody wrote a criterion for, so judge what ELSE this could break, not only whether it does what was asked:
 - tier: high if the change touches money, auth, security, data migration/deletion, concurrency, or public API contracts; or if it CHANGES (rather than adds) behaviour that other code or users rely on: packaging and module format, defaults, removed or renamed exports, resolution/loading, widely referenced code. Low for docs, tests, copy, isolated UI, or purely additive code nothing else uses yet; else medium.
 - Use the computed Impact section when present: it lists which other files reference the changed code and concrete side-effect signals. Treat it as fact; do not invent dependents it doesn't show.
+- When Vouch ran checks itself (the "Checks Vouch ran just now" section), treat the results as fact. A deliberate bug the tests didn't catch means they don't check that code: a criterion that rests on it is at most weak. A failed check is evidence against the criteria it covers.
 - When a package manifest changed, the Impact section says which section each added line is in (for example "adds "yaml": "^2.9.1" in devDependencies"). That is computed from the whole file: treat it as fact. Never call a dependency a runtime dependency when the Impact section puts it in a dev or test section.
 - blastRadius: the modules, features, callers or users that could break if this change is wrong, most likely first.
 - reasons: the specific side effects you are worried about, in one line each.
@@ -89,6 +91,12 @@ export interface VerifyInput {
   guidance?: string;
   /** Computed blast radius (see analyzeImpact). */
   impact?: Impact;
+  /** Named checks Vouch ran just now (vouch verify --run). A failure needs a person. */
+  commands?: NonNullable<ProofPacket["commands"]>;
+  /** Deliberate bugs in the changed lines and which the tests caught (vouch verify --run). */
+  mutation?: NonNullable<ProofPacket["mutation"]>;
+  /** The policy's test check ran and passed (it counts as the tests having run, for auto). */
+  testsRan?: boolean;
   /** Changed package manifests, whole, after the change (see changedManifests). */
   manifests?: ManifestFile[];
   /** Which contract version this is (from the target branch, edited by the change, or new). */
@@ -138,6 +146,7 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
     `## Changed files (${changedFiles.length}; ${testFiles.length} look like tests)\n${changedFiles.map((f) => `- ${f}${isTestFile(f) ? "  [test]" : ""}`).join("\n")}`,
     `## Diff\n\n${fence("diff", `\`\`\`diff\n${input.diff}\n\`\`\``, id).text}`,
     ...(impact ? [renderImpactForPrompt(impact)] : []),
+    ...(input.commands?.length || input.mutation ? [renderRunForPrompt({ ...(input.commands ? { commands: input.commands } : {}), ...(input.mutation ? { mutation: input.mutation } : {}) })] : []),
     ...(input.manifests?.length
       ? [
           `## Changed package manifests, whole, after the change\n\nThe diff shows only a few lines around each edit. Use these files to tell which section a changed line is in (for example dependencies or devDependencies, a build script or a test script) before saying anything about it.\n\n` +
@@ -231,6 +240,8 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
   // Deterministic findings that always need a person.
   const flags = [
     ...(intentMatch.status === "diverges" ? [`the change diverges from what the person asked: ${intentMatch.note}`] : []),
+    ...(input.commands ?? []).filter((c) => !c.ok).map((c) => `check "${c.name}" ${c.timedOut ? "timed out" : `failed (exit ${c.exitCode})`}`),
+    ...(input.mutation?.baseline === "failed" ? [`deliberate bugs not tried: ${input.mutation.reason ?? "the tests failed first"}`] : []),
     ...(lanes?.unlaned.length ? [`${lanes.unlaned.length} file(s) outside every lane: ${lanes.unlaned.slice(0, 5).join(", ")}`] : []),
     ...(lanes?.shared.length ? [`${lanes.shared.length} file(s) changed that several lanes claim: ${lanes.shared.slice(0, 3).map((s) => `${s.file} (${s.lanes.join(", ")})`).join("; ")}`] : []),
     ...reviews
@@ -283,6 +294,8 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
         ...(input.testRun ? { testRun: { failed: input.testRun.failed } } : {}),
         ...(reused.length ? { reusedReviews: reused.map((r) => r.role) } : {}),
         ...(overBudget ? { overBudget: { estimatedTokens, maxTokens: input.budget!.maxTokens } } : {}),
+        ...(input.testsRan ? { testsRan: true } : {}),
+        ...(input.mutation?.survived.length ? { mutationSurvived: input.mutation.survived.length } : {}),
         policy: input.policy.policy,
         source: input.policy.source,
       })
@@ -307,6 +320,8 @@ export async function verifyChange(input: VerifyInput, opts?: LlmOptions) {
     ...(outcome ? { outcome } : {}),
     intentMatch,
     ...(reviews.length ? { reviews } : {}),
+    ...(input.commands?.length ? { commands: input.commands } : {}),
+    ...(input.mutation ? { mutation: input.mutation } : {}),
     ...(lanes ? { lanes } : {}),
     ...(input.checks ? { checks: { ...input.checks, roles } } : {}),
     ...(input.budget

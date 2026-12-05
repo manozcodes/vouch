@@ -608,6 +608,11 @@ describe("vouch verify", () => {
     expect(packet.contractCheck?.status).toBe("new");
     expect(packet.verdict).toBe("attention");
     expect(packet.verdictReasons.join(" ")).toContain("the contract is new in this change");
+
+    // Locally the default is the opposite: a new contract is reported, not held against the change.
+    const local = await verify(harness(root, fakeModel(verdict("proven")).client).ctxFor(), { testContextKb: 0, json: true, failOn: "never" });
+    expect(local.packet.contractCheck?.status).toBe("new");
+    expect(local.packet.verdictReasons.join(" ")).not.toContain("the contract is new in this change");
   });
 
   it("takes CI test results into account with --test-results", async () => {
