@@ -11,7 +11,7 @@ Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md). Found a 
 ```bash
 git clone https://github.com/manozcodes/vouch.git
 cd vouch
-nvm use                 # Node 22 from .nvmrc (20+ works)
+nvm use                 # Node 22 from .nvmrc (developing needs 22+; the published CLI runs on 20+)
 corepack enable         # pnpm version pinned in package.json
 pnpm install
 pnpm check              # typecheck + tests + build; the same as CI

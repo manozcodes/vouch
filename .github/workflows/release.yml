@@ -1,0 +1,45 @@
+# Publishes @vouchdev/cli to npm when a version tag is pushed (git tag v0.6.0 && git push origin v0.6.0).
+# Needs an NPM_TOKEN repository secret: an npm automation token that can publish to the @vouchdev scope.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write # to create the GitHub release
+  id-token: write # npm provenance: the package links back to this workflow run
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - name: The tag must match the CLI's version
+        run: |
+          version=$(node -p "require('./packages/cli/package.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match packages/cli/package.json version $version"
+            exit 1
+          fi
+      - run: pnpm check
+      - name: Smoke-test the bundled CLI
+        run: |
+          node packages/cli/dist/vouch.mjs --version
+          node packages/cli/dist/vouch.mjs check
+      - name: Publish to npm
+        working-directory: packages/cli
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: GitHub release
+        run: gh release create "$GITHUB_REF_NAME" --generate-notes --title "Vouch $GITHUB_REF_NAME"
+        env:
+          GH_TOKEN: ${{ github.token }}
