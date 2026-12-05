@@ -1,4 +1,4 @@
-name: Vouch
+name: Vouch for AI Code
 description: Verify a pull request against its Intent Contract and post a Proof Packet (criteria evidence, risk, scope).
 author: manozcodes
 branding:

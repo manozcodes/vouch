@@ -1,6 +1,6 @@
 {
   "name": "@vouchdev/cli",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "type": "module",
   "description": "Vouch CLI: turn intent into an Intent Contract, then verify a change against it.",
   "keywords": [
