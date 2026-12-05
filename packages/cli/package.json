@@ -1,13 +1,24 @@
 {
   "name": "@vouchdev/cli",
-  "version": "0.1.0",
+  "version": "0.6.0",
   "type": "module",
   "description": "Vouch CLI: turn intent into an Intent Contract, then verify a change against it.",
+  "keywords": [
+    "ai",
+    "agents",
+    "code-review",
+    "verification",
+    "claude",
+    "mcp",
+    "github-actions",
+    "developer-tools"
+  ],
+  "homepage": "https://github.com/manozcodes/vouch#readme",
+  "bugs": {
+    "url": "https://github.com/manozcodes/vouch/issues"
+  },
   "bin": {
     "vouch": "./dist/vouch.mjs"
-  },
-  "exports": {
-    ".": "./src/index.ts"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.16.0",

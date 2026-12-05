@@ -76,7 +76,7 @@ gh api -X PUT repos/manozcodes/vouch/private-vulnerability-reporting
 ```bash
 gh api -X PUT repos/manozcodes/vouch/branches/main/protection --input - <<'EOF'
 {
-  "required_status_checks": { "strict": true, "contexts": ["check (20)", "check (22)", "DCO sign-off"] },
+  "required_status_checks": { "strict": true, "contexts": ["check (22)", "check (24)", "DCO sign-off"] },
   "enforce_admins": false,
   "required_pull_request_reviews": { "required_approving_review_count": 1, "require_code_owner_reviews": true },
   "restrictions": null,
@@ -99,4 +99,19 @@ EOF
   - an HTTP (remote) mode for `vouch mcp`, and listing it in MCP registries.
 - [ ] Add a short demo (GIF or asciinema) of `vouch new` → `vouch verify` to the top of the README.
 - [ ] Write up the backtest results as the launch post: what worked (packets named the real cause of 61% of reverts that stated one, against 0% for a control), and what didn't (no revert prediction). Link it from the README.
-- [ ] Packaging (separate work): publish `@vouchdev/cli` to npm, tag Action releases (`v1`), list the Action on the Marketplace.
+- [ ] List the Action on the GitHub Marketplace, and tag Action releases (`v1`) so users can pin one.
+
+## 7. Publish to npm
+
+The CLI is ready to publish: `npm pack` builds a 3-file package (README, package.json, one bundled `dist/vouch.mjs`), and `.github/workflows/release.yml` publishes it with provenance when a version tag is pushed.
+
+- [ ] Create the `vouchdev` organisation on npmjs.com (Add organization), so `@vouchdev/cli` can be published.
+- [ ] Create an npm **automation** token that can publish to it, and add it as the `NPM_TOKEN` repository secret.
+- [ ] Tag the release and push the tag. The workflow checks the tag matches `packages/cli/package.json`, runs the full check, publishes, and creates the GitHub release:
+
+```bash
+git tag v0.6.0
+git push origin v0.6.0
+```
+
+- [ ] Check it from a clean machine: `npm install -g @vouchdev/cli && vouch --version`.
