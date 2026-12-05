@@ -85,6 +85,7 @@ Run these inside the project you want to check. Inside the vouch repo itself, pr
 
 ```bash
 vouch doctor                         # is this machine and repo ready? (no model calls)
+vouch doctor --backend claude-code   # check the setup for that backend instead of VOUCH_BACKEND's
 vouch init [--action]                # create .vouch/ here; --action adds .github/workflows/vouch.yml
 vouch new --issue 142                # asks up to 5 questions, then drafts .vouch/intents/142-<slug>.md
 vouch new --title "Partial refunds" --no-interview
@@ -105,6 +106,10 @@ vouch hook install                   # make Claude Code's and Cursor's Stop hook
 ```
 
 `vouch refine` is rule-based and deterministic: running it twice changes nothing the second time, so `--check` right after `--yes` passes. It fixes whitespace, capitalisation and final punctuation, globs like `src/` (which match nothing) to `src/**`, and duplicate globs. It also raises `low` risk to `medium` when the scope reaches auth, payments, billing, migrations, security or secrets. Things that need judgement are printed as notes and never rewritten: vague words such as "properly" or "should work", repeated criteria, over-long criteria, missing scope, and globs that are both allowed and denied. Formatting-only differences don't count as changes, so hand-written files are left alone unless something real changes. If they do change, the note warns that YAML comments will be dropped.
+
+`vouch <command> --help` shows just that command's options. A mistyped command or option gets a suggestion (`vouch verfy` → did you mean `vouch verify`?) instead of the whole help. An option the command does not use (say `vouch new --fail-on never`) is not silently dropped: Vouch prints a note saying which command it is for. A bad value (`--effort hgih`, `--backend claud`, `--max-diff-kb big`) stops the run before any model call, with exit code 2 and the value you probably meant.
+
+Tab completion: add `eval "$(vouch completion bash)"` to `~/.bashrc` or `eval "$(vouch completion zsh)"` to `~/.zshrc`; for fish, run `vouch completion fish > ~/.config/fish/completions/vouch.fish`. It completes commands, each command's own options, the values `--fail-on`, `--effort` and `--backend` accept, contract ids from `.vouch/intents` (for `verify`, `refine`, `rank` and `--contract`) and branch names for `rank`. A mistyped contract id gets a "Did you mean" suggestion. The script is built from the same lists the parser uses, so it stays in step with the CLI.
 
 `vouch new` asks for a one-line description, then optional details over several lines (an empty line finishes). Slow steps show a live timer.
 
