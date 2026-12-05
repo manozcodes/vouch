@@ -88,6 +88,30 @@ export const MergePolicy = z
      * `triageModel` instead of the full checks, and the result needs a person: it isn't fully
      * verified. Raise the limit for big changes you want checked in full.
      */
+    /**
+     * Named commands Vouch can run as proof: a test suite, a smoke test, an end-to-end flow.
+     * Read from the target branch like the rest of the policy, so a PR can't change what runs.
+     * A contract lists the ones that apply (`checks:`); `vouch verify --run` runs them.
+     */
+    checks: z
+      .record(
+        z.string().regex(/^[a-z][\w-]*$/, "use lowercase letters, digits, '-' or '_', starting with a letter"),
+        z.object({ run: z.string().min(1), timeoutSec: z.number().int().positive().max(3600).default(300) }).strict(),
+      )
+      .default({}),
+    /**
+     * Deliberate bugs: with --run, Vouch makes small bugs in the changed lines (one at a time) and
+     * runs `test` (a name from checks) against each. A bug the tests don't catch means they don't
+     * really prove that code. Changed lines only; at most `maxMutants`, within `timeBudgetSec`.
+     */
+    mutation: z
+      .object({
+        test: z.string().optional(),
+        maxMutants: z.number().int().min(1).max(100).default(20),
+        timeBudgetSec: z.number().int().positive().max(3600).default(300),
+      })
+      .strict()
+      .prefault({}),
     budget: z
       .object({
         maxTokens: z.number().int().positive().default(300_000),
@@ -173,6 +197,10 @@ export interface OutcomeInput {
   testRun?: { failed: number };
   /** Specialist reviews carried over from an earlier run (--recheck). Auto needs a full run. */
   reusedReviews?: string[];
+  /** Vouch ran the tests itself (--run) and they passed before any deliberate bug: they count as having run. */
+  testsRan?: boolean;
+  /** Deliberate bugs in the changed lines that the tests didn't catch. */
+  mutationSurvived?: number;
   /** The run was over the cost budget, so only a cheap triage check ran. */
   overBudget?: { estimatedTokens: number; maxTokens: number };
   policy: MergePolicy;
@@ -222,7 +250,8 @@ export function decideOutcome(input: OutcomeInput): OutcomeResult {
 
   const sample: string[] = [];
   if (input.riskTier === "medium") sample.push("medium risk");
-  if (!input.testRun) sample.push("no CI test results, so nothing shows the cited tests ran and passed (pass test-results to allow auto)");
+  if (!input.testRun && !input.testsRan) sample.push("no CI test results, so nothing shows the cited tests ran and passed (pass test-results, or run them with --run, to allow auto)");
+  if (input.mutationSurvived) sample.push(`${input.mutationSurvived} deliberate bug(s) in the changed lines went uncaught by the tests`);
   if (input.contractReview === "sample") sample.push("the contract asks for at least a sampled review");
   if (input.reusedReviews?.length) sample.push(`${input.reusedReviews.join(", ")} review(s) reused from an earlier run (--recheck); auto needs a full run`);
   if (sample.length) return { decision: "sample", reasons: sample, ...base };

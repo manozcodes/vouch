@@ -189,6 +189,10 @@ export function createVouchServer(opts: VouchServerOptions): McpServer {
         base: z.string().optional().describe("Branch to compare with (default: origin's default branch, else main)"),
         suggestTests: z.boolean().optional().describe("Also draft tests for unproven criteria (one more model call)"),
         testResults: z.array(z.string()).optional().describe("JUnit XML files or folders from running the tests (repo-relative); failures and skipped tests then count against the change"),
+        run: z
+          .boolean()
+          .optional()
+          .describe("Also run the contract's named checks and the tests against deliberate bugs in the changed lines, from .vouch/policy.yml. Runs this repository's commands."),
         recheck: z
           .boolean()
           .optional()
@@ -197,7 +201,7 @@ export function createVouchServer(opts: VouchServerOptions): McpServer {
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    async ({ contract, base, suggestTests, testResults, recheck, repo }) => {
+    async ({ contract, base, suggestTests, testResults, recheck, run, repo }) => {
       const { ctx, captured } = captureCtx(where(repo), opts.llm);
       try {
         const { packet } = await verify(ctx, {
@@ -209,6 +213,7 @@ export function createVouchServer(opts: VouchServerOptions): McpServer {
           suggestTests: suggestTests ?? false,
           ...(testResults?.length ? { testResults } : {}),
           recheck: recheck ?? false,
+          run: run ?? false,
         });
         const markdown = captured.out.join("\n");
         const notes = captured.log.filter((l) => l.trim()).join("\n");

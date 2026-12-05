@@ -60,6 +60,8 @@ export interface ActionEnv {
     /** JUnit XML files or folders from an earlier test step. */
     testResults?: string[];
     maxDiffKb?: number;
+    /** Run the contract's named checks and deliberate bugs (runs the repository's code). */
+    runChecks: boolean;
   };
 }
 
@@ -123,6 +125,7 @@ export function readActionEnv(env: NodeJS.ProcessEnv = process.env): ActionEnv {
       ...(input("effort") ? { effort: input("effort") as Effort } : {}),
       ...(input("backend") ? { backend: input("backend") as Backend } : {}),
       comment: input("comment") !== "false",
+      runChecks: input("run-checks") === "true",
       commentAuthor: input("comment-author") ?? "github-actions[bot]",
       ...(input("max-diff-kb") ? { maxDiffKb: Number(input("max-diff-kb")) } : {}),
       ...(input("test-results") ? { testResults: input("test-results")!.split(/[\n,]/).map((p) => p.trim()).filter(Boolean) } : {}),
@@ -249,6 +252,7 @@ export async function runAction(env: ActionEnv, makeCtx: (llm: Ctx["llm"]) => Ct
       ...(env.inputs.contract ? { contract: env.inputs.contract } : {}),
       ...(env.baseRef ? { base: `origin/${env.baseRef}` } : {}),
       ...(env.headRef ? { branch: env.headRef } : {}),
+      run: env.inputs.runChecks,
       testContextKb: 24,
       json: false,
       failOn: env.inputs.failOn,
