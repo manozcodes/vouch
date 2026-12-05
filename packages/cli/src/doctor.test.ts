@@ -59,6 +59,25 @@ describe("vouch doctor", () => {
     expect(line(noBase, "Base branch").level).toBe("warn");
   });
 
+  it("checks the backend chosen with --backend over VOUCH_BACKEND, and flags an unknown backend", () => {
+    const plan = diagnose(probe({ env: { VOUCH_BACKEND: "api" } }), "claude-code");
+    expect(plan.backend).toBe("claude-code");
+    expect(diagnose(probe({ env: { VOUCH_BACKEND: "api" }, cmds: { "claude --version": "2.1.61 (Claude Code)" } }), "claude-code").ready).toBe(false);
+    expect(diagnose(probe({ env: {} }), "claude-code").ready).toBe(true);
+    const typo = diagnose(probe(), "claude");
+    expect(typo.ready).toBe(false);
+    expect(line(typo, "Backend")).toMatchObject({ level: "fail", detail: expect.stringContaining("--backend"), fix: expect.stringContaining("claude-code") });
+    const env = diagnose(probe({ env: { ANTHROPIC_API_KEY: "sk", VOUCH_BACKEND: "claud-code" } }));
+    expect(line(env, "Backend")).toMatchObject({ level: "fail", detail: expect.stringContaining("VOUCH_BACKEND") });
+  });
+
+  it("uses the --backend from the CLI context", () => {
+    const out: string[] = [];
+    const ctx = { cwd: "/work/shop", llm: { backend: "claude-code" }, out: (t: string) => out.push(t), log: () => {}, ask: null } as Ctx;
+    expect(doctor(ctx, probe({ env: {} }))).toBe(0);
+    expect(out.join("\n")).toContain("Claude Code CLI (your Claude plan)");
+  });
+
   it("prints fixes under failing lines and exits 1 when not ready", () => {
     const out: string[] = [];
     const ctx = { cwd: "/work/shop", llm: {}, out: (t: string) => out.push(t), log: () => {}, ask: null } as Ctx;

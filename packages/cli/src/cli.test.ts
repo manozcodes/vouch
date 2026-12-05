@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_POLICY, parsePolicy } from "@vouchdev/spec";
-import { main } from "./cli.ts";
+import { badValue, ignoredOptions, main } from "./cli.ts";
 import type { Ctx } from "./context.ts";
 
 const GIT_ENV = {
@@ -131,6 +131,68 @@ describe("vouch init --action", () => {
     expect(await main(["init", "--action"], again.ctxFor)).toBe(0);
     expect(readFileSync(join(root, ".github/workflows/vouch.yml"), "utf8")).toBe("mine");
     expect(again.log.join("\n")).toContain("already exists");
+  });
+
+  it("suggests the meant command or option for a typo instead of dumping the whole help", async () => {
+    const h = harness(root, fakeModel().client);
+    expect(await main(["verfy"], h.ctxFor)).toBe(2);
+    expect(h.log.join("\n")).toContain('Did you mean "vouch verify"?');
+    expect(h.log.join("\n")).not.toContain("Exit codes");
+    expect(await main(["verify", "--fial-on", "never"], h.ctxFor)).toBe(2);
+    expect(h.log.at(-1)).toContain("Did you mean '--fail-on'?");
+    expect(h.log.at(-1)).toContain("vouch verify --help");
+    expect(await main(["verify", "-json"], h.ctxFor)).toBe(2);
+    expect(h.log.at(-1)).toContain("Unknown option '-json'. Did you mean '--json'?");
+  });
+
+  it("shows only one command's usage for `vouch <command> --help`", async () => {
+    const h = harness(root, fakeModel().client);
+    expect(await main(["verify", "--help"], h.ctxFor)).toBe(0);
+    const text = h.out.join("\n");
+    expect(text).toContain("--fail-on");
+    expect(text).toContain("--backend");
+    expect(text).not.toContain("vouch rank");
+    expect(await main(["check", "-h"], h.ctxFor)).toBe(0);
+    expect(h.out.at(-1)).not.toContain("--backend");
+    expect(await main(["doctor", "-h"], h.ctxFor)).toBe(0);
+    expect(h.out.at(-1)).toContain("--backend api|claude-code");
+    expect(h.out.at(-1)).not.toContain("--effort");
+  });
+
+  it("notes an option the command would silently ignore, and says which command it is for", async () => {
+    expect(ignoredOptions("new", ["fail-on", "title", "model", "cwd"])).toEqual([
+      "Note: --fail-on has no effect on 'vouch new' (it is for 'vouch verify'), so it was ignored. Run 'vouch new --help' for its options.",
+    ]);
+    expect(ignoredOptions("ledger", ["json", "base", "base"])).toEqual([
+      "Note: --base has no effect on 'vouch ledger' (it is for 'vouch verify', 'vouch rank'), so it was ignored. Run 'vouch ledger --help' for its options.",
+    ]);
+    expect(ignoredOptions("verify", ["json", "fail-on", "test-results", "backend"])).toEqual([]);
+    expect(ignoredOptions("nope", ["json"])).toEqual([]);
+    expect(ignoredOptions("doctor", ["backend"])).toEqual([]);
+    const h = harness(root, fakeModel().client);
+    expect(await main(["check", "--json"], h.ctxFor)).toBe(0);
+    expect(h.log.join("\n")).toContain("--json has no effect on 'vouch check'");
+  });
+
+  it("rejects a bad option value before any model call, with a suggestion", async () => {
+    expect(badValue("verify", { effort: "hgih" })).toBe(`--effort "hgih" is not one of low, medium, high. Did you mean '--effort high'?`);
+    expect(badValue("new", { backend: "claude" })).toBe(`--backend "claude" is not one of api, claude-code. Did you mean '--backend claude-code'?`);
+    expect(badValue("verify", { "fail-on": "sometimes" })).toBe(`--fail-on "sometimes" is not one of fail, attention, never.`);
+    expect(badValue("verify", { "max-diff-kb": "big" })).toMatch(/--max-diff-kb "big" must be a number of KB \(at least 1\)/);
+    expect(badValue("rank", { "max-diff-kb": "0" })).toMatch(/at least 1/);
+    expect(badValue("verify", { "test-context-kb": "-3" })).toMatch(/0 or more/);
+    expect(badValue("verify", { "test-context-kb": "0", "max-diff-kb": "300", effort: "low", backend: "api", "fail-on": "never" })).toBeUndefined();
+    // An option the command ignores gets a note, not an error.
+    expect(badValue("check", { effort: "hgih" })).toBeUndefined();
+    expect(badValue("nope", { effort: "hgih" })).toBeUndefined();
+
+    const { client, prompts } = fakeModel();
+    const h = harness(root, client);
+    expect(await main(["verify", "--effort", "hgih"], h.ctxFor)).toBe(2);
+    expect(h.log.join("\n")).toContain("Did you mean '--effort high'?\nRun 'vouch verify --help' to see the options.");
+    expect(await main(["verify", "--fail-on", "sometimes"], h.ctxFor)).toBe(2);
+    expect(h.log.at(-1)).toContain('--fail-on "sometimes" is not one of fail, attention, never.');
+    expect(prompts).toHaveLength(0);
   });
 
   it("shows the help for a bare `vouch` and exits 0", async () => {
@@ -317,6 +379,22 @@ describe("vouch new", () => {
     const { LocalRepo } = await import("./repo.ts");
     expect(() => pickContract(new LocalRepo(root), outside)).toThrow(/No contract/);
     expect(() => pickContract(new LocalRepo(root), "../" + outside.split("/").pop())).toThrow(/No contract/);
+  });
+
+  it("suggests the contract id that was probably meant, or lists the ids there are", async () => {
+    const { pickContract } = await import("./commands.ts");
+    const { LocalRepo } = await import("./repo.ts");
+    write(root, ".vouch/intents/7-refunds.md", CONTRACT);
+    write(root, ".vouch/intents/8-search.md", CONTRACT);
+    const repo = new LocalRepo(root);
+    expect(() => pickContract(repo, "7-refnds")).toThrow('No contract "7-refnds" (looked in .vouch/intents/). Did you mean "7-refunds"?');
+    expect(() => pickContract(repo, "8-se")).toThrow('Did you mean "8-search"?');
+    expect(() => pickContract(repo, "billing")).toThrow("Contracts here: 7-refunds, 8-search");
+    expect(() => pickContract(repo)).toThrow(/name one: vouch verify <id>\n {2}7-refunds {2}\(\.vouch\/intents\/7-refunds\.md\)/);
+    // The CLI prints the suggestion and stops before any model call.
+    const h = harness(root, fakeModel().client);
+    expect(await main(["refine", "7-refnds"], h.ctxFor)).toBe(2);
+    expect(h.log.join("\n")).toContain('Did you mean "7-refunds"?');
   });
 
   it("skips the interview when no one can answer, and refuses to overwrite", async () => {

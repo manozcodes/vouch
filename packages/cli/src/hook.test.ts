@@ -204,3 +204,35 @@ describe("vouch hook install", () => {
     expect(await main(["hook", "install", "--agent", "vim"], ctx)).toBe(2);
   });
 });
+
+describe("vouch hook in the CLI's own lists", () => {
+  const run = async (...argv: string[]) => {
+    const out: string[] = [];
+    const log: string[] = [];
+    const code = await main(argv, (llm) => ({ cwd: root, llm, out: (t) => out.push(t), log: (t) => log.push(t), ask: null }));
+    return { code, out: out.join("\n"), log: log.join("\n") };
+  };
+
+  it("shows both hook commands in its help, with the model options", async () => {
+    const { code, out } = await run("hook", "--help");
+    expect(code).toBe(0);
+    expect(out).toContain("  vouch hook install [--agent claude-code|cursor]");
+    expect(out).toContain("  vouch hook stop --agent claude-code|cursor");
+    expect(out).toContain("Model options (new, verify, rank, learn, hook, mcp)");
+  });
+
+  it("checks --agent before running, and suggests what was meant", async () => {
+    const { code, log } = await run("hook", "install", "--agent", "cursr");
+    expect(code).toBe(2);
+    expect(log).toContain(`--agent "cursr" is not one of claude-code, cursor. Did you mean '--agent cursor'?`);
+    expect((await run("hok")).log).toContain('Did you mean "vouch hook"?');
+  });
+
+  it("completes the hook commands and the agents", async () => {
+    const { completionSpec } = await import("./cli.ts");
+    const spec = completionSpec();
+    expect(spec.commands.find((c) => c.name === "hook")?.options).toEqual(["agent", "model", "effort", "backend"]);
+    expect(spec.values.agent).toEqual(["claude-code", "cursor"]);
+    expect(spec.positionals.hook).toEqual({ kinds: ["hook"] });
+  });
+});

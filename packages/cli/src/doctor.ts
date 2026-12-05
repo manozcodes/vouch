@@ -59,7 +59,8 @@ const newer = (v: number[], min: number[]) => {
   return true;
 };
 
-export function diagnose(p: Probe): { checks: Check[]; ready: boolean; backend: string } {
+/** `backend` is the one chosen with --backend, which wins over VOUCH_BACKEND, as it does for real runs. */
+export function diagnose(p: Probe, chosen?: string): { checks: Check[]; ready: boolean; backend: string } {
   const checks: Check[] = [];
   const add = (c: Check) => checks.push(c);
 
@@ -108,7 +109,16 @@ export function diagnose(p: Probe): { checks: Check[]; ready: boolean; backend: 
   );
 
   // Model access: API key / ant profile, or the local Claude Code CLI on your own plan
-  const backend = (p.env.VOUCH_BACKEND ?? "api").trim() || "api";
+  const fromFlag = Boolean(chosen?.trim());
+  const backend = (fromFlag ? chosen! : (p.env.VOUCH_BACKEND ?? "api")).trim() || "api";
+  if (backend !== "api" && backend !== "claude-code") {
+    add({
+      level: "fail",
+      label: "Backend",
+      detail: `unknown backend "${backend}" (from ${fromFlag ? "--backend" : "VOUCH_BACKEND"}); every model call would fail`,
+      fix: fromFlag ? "Use --backend api or --backend claude-code" : "Set VOUCH_BACKEND to api or claude-code, or unset it",
+    });
+  }
   const antProfile = p.exists(join(p.home, ".config", "anthropic"));
   const apiOk = Boolean(p.env.ANTHROPIC_API_KEY) || antProfile;
   add(
@@ -137,7 +147,7 @@ export function diagnose(p: Probe): { checks: Check[]; ready: boolean; backend: 
 const ICON: Record<Level, string> = { ok: "✓", warn: "!", fail: "✗", info: "·" };
 
 export function doctor(ctx: Ctx, probe: Probe = realProbe(ctx.cwd)): number {
-  const { checks, ready, backend } = diagnose(probe);
+  const { checks, ready, backend } = diagnose(probe, ctx.llm.backend);
   const width = Math.max(...checks.map((c) => c.label.length));
   for (const c of checks) {
     ctx.out(`${ICON[c.level]} ${c.label.padEnd(width)}  ${c.detail}`);
