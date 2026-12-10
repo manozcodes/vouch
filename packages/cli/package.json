@@ -21,7 +21,7 @@
     "vouch": "dist/vouch.mjs"
   },
   "devDependencies": {
-    "@anthropic-ai/sdk": "^1.16.0",
+    "@anthropic-ai/sdk": "^1.18.0",
     "@modelcontextprotocol/client": "^2.4.0",
     "@modelcontextprotocol/server": "^2.4.0",
     "@vouchdev/core": "workspace:^",
