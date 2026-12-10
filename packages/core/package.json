@@ -6,7 +6,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.16.0",
+    "@anthropic-ai/sdk": "^1.18.0",
     "@vouchdev/spec": "workspace:^",
     "picomatch": "^4.0.7",
     "zod": "^4.6.7",
