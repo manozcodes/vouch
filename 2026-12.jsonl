@@ -21,3 +21,14 @@
 {"ledger":1,"type":"decision","at":"2026-12-05T17:21:00.440Z","pr":21,"headSha":"f4242f6aacc658f8b4c48fb584ec47c7fee61574","contract":"v07-harness","decision":"needs-you","mode":"shadow","verdict":"attention","risk":"high","agent":{"agent":"none","via":"none"},"checks":{"depth":"medium","roles":[]},"usage":{"inputTokens":108572,"outputTokens":9314,"model":"claude-opus-5-5"}}
 {"ledger":1,"type":"decision","at":"2026-12-05T17:23:17.165Z","pr":21,"headSha":"f454418072adf948faf25b46a0b73cd4f308ab36","contract":"v07-harness","decision":"needs-you","mode":"shadow","verdict":"attention","risk":"high","agent":{"agent":"none","via":"none"},"checks":{"depth":"medium","roles":[]},"usage":{"inputTokens":51249,"outputTokens":5984,"model":"claude-opus-5-5"}}
 {"ledger":1,"type":"decision","at":"2026-12-05T17:38:32.895Z","pr":21,"headSha":"94b719a658d7020b04bea2449538ff29876e3bd6","contract":"v07-harness","decision":"needs-you","mode":"shadow","verdict":"attention","risk":"high","agent":{"agent":"none","via":"none"},"checks":{"depth":"medium","roles":[]},"usage":{"inputTokens":109585,"outputTokens":9880,"model":"claude-opus-5-5"}}
+{"ledger":1,"type":"outcome","at":"2026-12-12T22:08:59.341Z","pr":3,"headSha":"20b757b23e831798177c5000fcf819cdd0ebaa77","result":"hot-fixed","detail":"68ea25d6fec1 Launch docs and 0.6.1"}
+{"ledger":1,"type":"outcome","at":"2026-12-12T22:08:59.341Z","pr":4,"headSha":"7c4ce4d1ca4c81319dc2df19f0327fff915807de","result":"merged"}
+{"ledger":1,"type":"outcome","at":"2026-12-12T22:08:59.341Z","pr":5,"headSha":"4db5a45debf1c7629374db7a2d599a539012208f","result":"merged"}
+{"ledger":1,"type":"outcome","at":"2026-12-12T22:08:59.341Z","pr":6,"headSha":"285093b2055aa7066c4ac0dec0ae82f85ec5e18a","result":"merged"}
+{"ledger":1,"type":"outcome","at":"2026-12-12T22:08:59.341Z","pr":7,"headSha":"7e0e3c8ac774dca65e4c118276604ffbfac77ce5","result":"merged"}
+{"ledger":1,"type":"outcome","at":"2026-12-12T22:08:59.341Z","pr":8,"headSha":"297cf8bcd4444c2581ed41bc3a67521f6cfeacce","result":"merged"}
+{"ledger":1,"type":"outcome","at":"2026-12-12T22:08:59.341Z","pr":9,"headSha":"8b0f00311a67eca73b340935363b355476029b71","result":"merged"}
+{"ledger":1,"type":"outcome","at":"2026-12-12T22:08:59.341Z","pr":10,"headSha":"83fc231bdb5a94f825289deec3639904c599472b","result":"merged"}
+{"ledger":1,"type":"outcome","at":"2026-12-12T22:08:59.341Z","pr":11,"headSha":"f791ca396f3a51a823d7c13429f3efb31cb84664","result":"merged"}
+{"ledger":1,"type":"outcome","at":"2026-12-12T22:08:59.341Z","pr":12,"headSha":"68ea25d6fec18a59791b81d40cb64aaabfc46f53","result":"merged"}
+{"ledger":1,"type":"outcome","at":"2026-12-12T22:08:59.341Z","pr":19,"headSha":"015eb37266e6af1fbe71a177171f78e594e6da53","result":"merged"}
