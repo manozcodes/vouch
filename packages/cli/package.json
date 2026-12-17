@@ -22,8 +22,8 @@
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.16.0",
-    "@modelcontextprotocol/client": "^2.4.0",
-    "@modelcontextprotocol/server": "^2.4.0",
+    "@modelcontextprotocol/client": "^2.5.0",
+    "@modelcontextprotocol/server": "^2.5.0",
     "@vouchdev/core": "workspace:^",
     "@vouchdev/spec": "workspace:^",
     "yaml": "^2.9.1",
